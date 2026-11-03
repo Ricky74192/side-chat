@@ -75,6 +75,9 @@ window.__ModuleLoader__.load({
         'reattach.tip': '按主对话的最新进展重建侧边对话（当前侧边对话会归档）',
         'end': '结束',
         'end.tip': '归档这个侧边对话并断开连接（主对话不受影响）',
+        'leftover.label': '清理 {n} 个残留',
+        'leftover.tip':
+          '这个主对话名下还有 {n} 个没在用的侧边/分叉会话（多半是之前附着失败留下的），点一下把它们归档，左侧栏里那几行就消失',
         'error.noSession': '没有可附着的会话'
       },
       en: {
@@ -95,6 +98,9 @@ window.__ModuleLoader__.load({
         'reattach.tip': 'Rebuild the side chat from the latest main conversation (the current one is archived)',
         'end': 'End',
         'end.tip': 'Archive this side chat and detach it (the main conversation is untouched)',
+        'leftover.label': 'Clear {n} leftover',
+        'leftover.tip':
+          'This conversation still owns {n} unused side/fork session(s) — usually left by earlier failed attaches. Archive them and their sidebar rows disappear',
         'error.noSession': 'No conversation to attach to'
       }
     };
@@ -266,6 +272,23 @@ window.__ModuleLoader__.load({
       if (typeof text !== 'string') return '';
       if (text.length <= max) return text;
       return text.slice(0, Math.max(1, max - 1)) + '…';
+    }
+
+    /** 没有会话列表时用的空壳（保证 hook 调用序列稳定）。 */
+    const EMPTY_LIST = { ids: [], byId: {} };
+
+    /**
+     * 这个主对话名下、当前没在用的子会话 —— 也就是「残留」。
+     * 侧边会话是 fork 出来的子会话（`parentId` 指回主对话），历史失败会在这里堆；
+     * 使用者手动 fork 出来的分叉也会被列出来，所以清理永远是显式点一下才做。
+     */
+    function leftoverIds(list, parentId, currentChildId) {
+      if (!list || !Array.isArray(list.ids) || !list.byId || typeof parentId !== 'string') return [];
+      return list.ids.filter(function (id) {
+        const row = list.byId[id];
+        if (!row || id === currentChildId) return false;
+        return row.parentId === parentId;
+      });
     }
     // #endregion
 
@@ -493,6 +516,12 @@ window.__ModuleLoader__.load({
         archive(childId);
       }
 
+      /** 清理残留：把这些子会话归档（显式点击才走这里，绝不自动扫）。 */
+      function purge(ids) {
+        if (!Array.isArray(ids)) return;
+        for (const id of ids) archive(id);
+      }
+
       function dispose() {
         for (const entry of Array.from(entries.values())) drop(entry);
         entries.clear();
@@ -505,6 +534,7 @@ window.__ModuleLoader__.load({
         reattach: reattach,
         end: end,
         suspend: suspend,
+        purge: purge,
         dispose: dispose
       };
     }
@@ -623,15 +653,30 @@ window.__ModuleLoader__.load({
       return h(EmbeddedConversationBody, props);
     }
 
-    /** 顶部那一条：一句说明 + 重新附着 + 结束。 */
+    /** 顶部那一条：一句说明 + 残留清理 + 重新附着 + 结束。 */
     function SideChatStrip(props) {
       const t = props.t;
+      const leftover = Array.isArray(props.leftovers) ? props.leftovers.length : 0;
       return h(
         'div',
         { className: 'sdc-strip' },
         h('span', { className: 'sdc-dot', 'aria-hidden': 'true' }),
         h('span', { className: 'sdc-stripText' }, t('note.shared')),
         h('span', { className: 'sdc-spacer' }),
+        leftover > 0
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'sdc-link',
+                'data-side-chat-sweep': '',
+                title: t('leftover.tip', { n: leftover }),
+                disabled: props.busy === true,
+                onClick: props.onSweep
+              },
+              t('leftover.label', { n: leftover })
+            )
+          : null,
         h(
           'button',
           {
@@ -695,6 +740,17 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
+
+      // 会话列表：只用来找「这个主对话名下还没在用的子会话」（残留清理）。hook 必须无条件调用。
+      const useSessions =
+        typeof props.useSessions === 'function'
+          ? props.useSessions
+          : function (selector) {
+              return selector(EMPTY_LIST);
+            };
+      const listing = useSessions(function (state) {
+        return state;
+      });
 
       React.useEffect(
         function () {
@@ -772,6 +828,14 @@ window.__ModuleLoader__.load({
         });
       }
 
+      /** 残留清理：只归档点明了的那几个，不是自动扫描。 */
+      function handleSweep(ids) {
+        if (!attachments || ids.length === 0) return;
+        act(function () {
+          attachments.purge(ids);
+        });
+      }
+
       function handleRestart() {
         setEnded(false);
         setFailure(null);
@@ -826,6 +890,7 @@ window.__ModuleLoader__.load({
       }
 
       const ready = entry.phase === 'ready' && entry.ref;
+      const leftovers = leftoverIds(listing, parentId, entry.childId);
       return h(
         'div',
         { className: 'sdc-root', 'data-side-chat': 'ready' },
@@ -833,6 +898,10 @@ window.__ModuleLoader__.load({
         h(SideChatStrip, {
           t: t,
           busy: busy,
+          leftovers: leftovers,
+          onSweep: function () {
+            handleSweep(leftovers);
+          },
           onReattach: handleReattach,
           onEnd: handleEnd
         }),
@@ -940,6 +1009,7 @@ window.__ModuleLoader__.load({
         DICT: DICT,
         CSS: CSS,
         resolvePhase: resolvePhase,
+        leftoverIds: leftoverIds,
         messageOf: messageOf,
         truncate: truncate,
         readChild: readChild,

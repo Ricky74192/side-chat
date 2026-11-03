@@ -699,6 +699,72 @@ async function main() {
   });
   eq('忙碌时禁用', busyBtn.props.disabled, true);
 
+  // 5.6b 残留清理：有残留才出按钮，点了只归档点名的那些
+  const sweepCalls = [];
+  const sweepStrip = K.I.SideChatStrip({
+    t: K.t,
+    busy: false,
+    leftovers: ['stale-1', 'stale-2'],
+    onSweep: function () {
+      sweepCalls.push('sweep');
+    },
+    onReattach: function () {},
+    onEnd: function () {}
+  });
+  const sweepBtn = find(sweepStrip, function (node) {
+    return node.props && node.props['data-side-chat-sweep'] !== undefined;
+  });
+  ok('有残留时出清理按钮', Boolean(sweepBtn));
+  ok('清理按钮写着数量', texts(sweepStrip).join(' ').indexOf('2') >= 0, texts(sweepStrip).join(' '));
+  sweepBtn.props.onClick();
+  eq('清理按钮接上回调', sweepCalls.length, 1);
+  const noSweep = K.I.SideChatStrip({
+    t: K.t,
+    busy: false,
+    leftovers: [],
+    onReattach: function () {},
+    onEnd: function () {}
+  });
+  eq(
+    '没有残留就不出按钮',
+    find(noSweep, function (node) {
+      return node.props && node.props['data-side-chat-sweep'] !== undefined;
+    }),
+    undefined
+  );
+
+  // 5.6c 残留判定：只认 parentId 指回这个主对话、且不是当前那个的
+  deepEq(
+    '残留只挑这个主对话名下的',
+    K.I.leftoverIds(
+      {
+        ids: ['me', 'stale-1', 'other', 'stale-2'],
+        byId: {
+          me: { id: 'me', parentId: 'p1' },
+          'stale-1': { id: 'stale-1', parentId: 'p1' },
+          other: { id: 'other', parentId: 'p2' },
+          'stale-2': { id: 'stale-2', parentId: 'p1' }
+        }
+      },
+      'p1',
+      'me'
+    ),
+    ['stale-1', 'stale-2']
+  );
+  deepEq('没有列表时返回空', K.I.leftoverIds(undefined, 'p1', 'me'), []);
+
+  // 5.6d purge 只归档点名的 id
+  const purgeEnv = boot();
+  const purgeManager = purgeEnv.I.createAttachments(purgeEnv.env.ctx, purgeEnv.t);
+  purgeManager.purge(['stale-1', 'stale-2']);
+  deepEq(
+    'purge 归档点名的两个',
+    purgeEnv.env.record.archive.map(function (row) {
+      return row.id;
+    }),
+    ['stale-1', 'stale-2']
+  );
+
   // 5.7 宿主能力缺失时给一句话而不是崩溃
   const unavailable = K.I.SideChatConversation({ t: K.t });
   ok('缺能力时降级成提示', texts(unavailable).join(' ').indexOf('不可用') >= 0, texts(unavailable).join(' '));
