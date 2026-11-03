@@ -810,9 +810,11 @@ window.__ModuleLoader__.load({
           },
           onKeyDown: function (event) {
             if (event.nativeEvent && event.nativeEvent.isComposing) return;
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            // 和主对话一致：Enter 发送，Shift+Enter 换行。
+            if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
-              if (draft.trim() !== '') props.onSubmit(draft);
+              if (draft.trim() === '') return;
+              props.onSubmit(draft);
               setDraft('');
             }
           }
