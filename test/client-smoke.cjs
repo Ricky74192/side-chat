@@ -527,26 +527,16 @@ async function main() {
   })));
   ok('认领前试过刷新列表', (C.env.record.refresh || 0) >= 1, String(C.env.record.refresh));
 
-  // 4.4 记录能认领但打开态是 error → 保留同一个子会话报错（不再每次失败都多 fork 一条）
+  // 4.4 打开态是 error **不再算失败**（本机 session/follow 的 wire 校验坏了，但历史页已经拿到）
   const brokenStorage = new Map();
   brokenStorage.set(PREFIX + 'p4', 'broken');
   const D = boot({ stored: brokenStorage, openError: new Set(['broken']) });
   const managerD = D.I.createAttachments(D.env.ctx, D.t);
-  let brokenRejected = null;
-  try {
-    await managerD.ensure('p4');
-  } catch (error) {
-    brokenRejected = error;
-  }
-  ok('打开态 error 时把原因报出来', Boolean(brokenRejected) && String(brokenRejected.message).indexOf('state') === 0, String(brokenRejected));
-  ok('坏引用被释放', D.env.record.release.indexOf('broken') >= 0, JSON.stringify(D.env.record.release));
-  eq('不再多造一个子会话', D.env.record.fork.length, 0);
-  ok('坏会话被归档（侧栏不留垃圾）', D.env.record.archive.some(function (row) {
-    return row.id === 'broken';
-  }), JSON.stringify(D.env.record.archive.map(function (row) {
-    return row.id;
-  })));
-  eq('记录留着（下次还是它）', D.env.readStored(PREFIX + 'p4'), 'broken');
+  const degraded = await managerD.ensure('p4');
+  eq('openState=error 也照样附着', degraded.childId, 'broken');
+  eq('不再多造子会话', D.env.record.fork.length, 0);
+  eq('不复用也不归档', D.env.record.archive.length, 0);
+  eq('记录原样留着', D.env.readStored(PREFIX + 'p4'), 'broken');
 
   // 4.5 并发打开只 fork 一次
   const E = boot();

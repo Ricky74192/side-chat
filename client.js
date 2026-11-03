@@ -73,6 +73,8 @@ window.__ModuleLoader__.load({
         'state.unavailable': '侧边对话不可用：宿主缺少会话渲染能力',
         'reattach': '重新附着',
         'reattach.tip': '按主对话的最新进展重建侧边对话（当前侧边对话会归档）',
+        'reload': '刷新',
+        'reload.tip': '重新读取侧边对话的最新内容（本机实时帧不可靠时用它）',
         'end': '结束',
         'end.tip': '归档这个侧边对话并断开连接（主对话不受影响）',
         'leftover.label': '清理 {n} 个残留',
@@ -96,6 +98,8 @@ window.__ModuleLoader__.load({
         'state.unavailable': 'Side chat unavailable: this Harness cannot render a conversation here',
         'reattach': 'Re-attach',
         'reattach.tip': 'Rebuild the side chat from the latest main conversation (the current one is archived)',
+        'reload': 'Reload',
+        'reload.tip': 'Re-read the side conversation (use it when live frames are unreliable)',
         'end': 'End',
         'end.tip': 'Archive this side chat and detach it (the main conversation is untouched)',
         'leftover.label': 'Clear {n} leftover',
@@ -409,29 +413,19 @@ window.__ModuleLoader__.load({
           }
           if (outcome === 'ok') {
             const snapshot = snapshotOf(ref);
-            if (snapshot && (snapshot.openState === 'error' || snapshot.removed === true)) {
+            if (snapshot && snapshot.removed === true) {
               releaseQuietly(ref);
               reason = 'state';
-              // `openError` 是 RemoteFailure：code 才是判据，message 只是给人看的。
-              const openError = snapshot.openError;
-              failure = new Error(
-                'openState=' +
-                  String(snapshot.openState) +
-                  ' code=' +
-                  String(openError && openError.code) +
-                  ' msg=' +
-                  String(openError && openError.message)
-              );
-              // 投影读一次也可能顺手把这具「开着但读不到」的会话修好，再给一次机会。
-              if (typeof ctx.sessions.refreshProjections === 'function') {
-                try {
-                  await ctx.sessions.refreshProjections(childId);
-                } catch (_projectionFailed) {
-                  /* 读不到就按失败处理 */
-                }
-              }
+              failure = new Error('session removed');
               continue;
             }
+            // `openState === 'error'` **不算失败**（2026-11-03 实测）：
+            // 本机构建的 `session/follow` 请求体过不了网关的 wire 校验
+            // （`gateway/input-invalid: session/follow: wire field "request" failed boundary validation`），
+            // 于是 `doOpen` 早先把状态置成 error；但那一页历史其实已经拿到了，
+            // 会话本身完全可用（宿主自己的对话界面也不看这个状态）。
+            // 之前把它当致命错误 → 面板永远「附着失败」。
+            return { ok: true, ref: ref, degraded: snapshot ? snapshot.openState === 'error' : false };
           }
           return { ok: true, ref: ref };
         }
@@ -577,6 +571,24 @@ window.__ModuleLoader__.load({
         archive(childId);
       }
 
+      /**
+       * 重新读一遍：丢掉当前引用再认领一次（历史里就包括侧边对话新产生的内容）。
+       * 本机 `session/follow` 坏掉、拿不到实时帧时，这是把新回答拉进面板的办法。
+       */
+      async function reopen(parentId) {
+        const current = peek(parentId);
+        if (!current || current.phase !== 'ready' || typeof current.childId !== 'string') {
+          return ensure(parentId);
+        }
+        const childId = current.childId;
+        drop(current);
+        const claimed = await claim(childId);
+        if (!claimed.ok) throw new Error(claimed.reason + ': ' + messageOf(claimed.error));
+        const entry = { parentId: parentId, childId: childId, ref: claimed.ref, phase: 'ready' };
+        entries.set(parentId, entry);
+        return entry;
+      }
+
       /** 清理残留：把这些子会话归档（显式点击才走这里，绝不自动扫）。 */
       function purge(ids) {
         if (!Array.isArray(ids)) return;
@@ -594,6 +606,7 @@ window.__ModuleLoader__.load({
         ensure: ensure,
         reattach: reattach,
         end: end,
+        reopen: reopen,
         suspend: suspend,
         purge: purge,
         dispose: dispose
@@ -743,6 +756,18 @@ window.__ModuleLoader__.load({
           {
             type: 'button',
             className: 'sdc-link',
+            'data-side-chat-reload': '',
+            title: t('reload.tip'),
+            disabled: props.busy === true,
+            onClick: props.onReload
+          },
+          t('reload')
+        ),
+        h(
+          'button',
+          {
+            type: 'button',
+            className: 'sdc-link',
             'data-side-chat-reattach': '',
             title: t('reattach.tip'),
             disabled: props.busy === true,
@@ -879,12 +904,12 @@ window.__ModuleLoader__.load({
         });
       }
 
-      function handleEnd() {
+      /** 重新读一遍：把侧边对话最新的历史拉进面板。 */
+      function handleReload() {
         if (!attachments) return;
         act(function () {
-          return attachments.end(parentId).then(function () {
-            setEntry(undefined);
-            setEnded(true);
+          return attachments.reopen(parentId).then(function (next) {
+            setEntry(next);
           });
         });
       }
@@ -894,6 +919,16 @@ window.__ModuleLoader__.load({
         if (!attachments || ids.length === 0) return;
         act(function () {
           attachments.purge(ids);
+        });
+      }
+
+      function handleEnd() {
+        if (!attachments) return;
+        act(function () {
+          return attachments.end(parentId).then(function () {
+            setEntry(undefined);
+            setEnded(true);
+          });
         });
       }
 
@@ -963,6 +998,7 @@ window.__ModuleLoader__.load({
           onSweep: function () {
             handleSweep(leftovers);
           },
+          onReload: handleReload,
           onReattach: handleReattach,
           onEnd: handleEnd
         }),
