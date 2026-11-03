@@ -643,10 +643,23 @@ window.__ModuleLoader__.load({
         if (!remote || !remote.session || typeof remote.session.prompt !== 'function') {
           throw new Error('prompt unavailable');
         }
+        // 请求形状必须和宿主客户端一模一样：`requestId` 与 `clientTimeZone` 都是 wire 必填项，
+        // 少了任何一个网关就回 `gateway/input-invalid`（2026-11-03 实测）。
+        let clientTimeZone;
+        try {
+          clientTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+          if (typeof clientTimeZone !== 'string' || clientTimeZone === '') clientTimeZone = 'UTC';
+        } catch (_noIntl) {
+          clientTimeZone = 'UTC';
+        }
+        const requestId =
+          'side-chat-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
         const result = await remote.session.prompt({
+          requestId: requestId,
           sessionId: childId,
+          mode: 'queue',
           content: [{ type: 'text', text: String(text) }],
-          mode: 'queue'
+          clientTimeZone: clientTimeZone
         });
         if (!result || !result.ok) {
           throw new Error('prompt failed: ' + String(result && result.error && result.error.code));
