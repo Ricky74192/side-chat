@@ -412,7 +412,24 @@ window.__ModuleLoader__.load({
             if (snapshot && (snapshot.openState === 'error' || snapshot.removed === true)) {
               releaseQuietly(ref);
               reason = 'state';
-              failure = new Error('openState=' + String(snapshot.openState));
+              // `openError` 是 RemoteFailure：code 才是判据，message 只是给人看的。
+              const openError = snapshot.openError;
+              failure = new Error(
+                'openState=' +
+                  String(snapshot.openState) +
+                  ' code=' +
+                  String(openError && openError.code) +
+                  ' msg=' +
+                  String(openError && openError.message)
+              );
+              // 投影读一次也可能顺手把这具「开着但读不到」的会话修好，再给一次机会。
+              if (typeof ctx.sessions.refreshProjections === 'function') {
+                try {
+                  await ctx.sessions.refreshProjections(childId);
+                } catch (_projectionFailed) {
+                  /* 读不到就按失败处理 */
+                }
+              }
               continue;
             }
           }
