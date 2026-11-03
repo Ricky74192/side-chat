@@ -417,7 +417,7 @@ async function main() {
   eq('tab id', tabType.id, '@local/side-chat');
   eq('tab kind', tabType.kind, 'sidechat');
   eq('tab 优先档 extension', tabType.priority, 'extension');
-  eq('keepMounted 保活侧边正文', tabType.keepMounted, true);
+  eq('不保活正文（保活会在后台会话的隐藏树里渲染，拿不到作用域绑定）', tabType.keepMounted, false);
   eq('tab chip 文字', tabType.title('addr'), '侧边对话');
   eq('引导页一个入口', tabType.guide.length, 1);
   eq('引导页入口标题', tabType.guide[0].title(), '侧边对话');

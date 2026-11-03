@@ -1114,7 +1114,10 @@ window.__ModuleLoader__.load({
           id: TAB_ID,
           kind: TAB_KIND,
           priority: 'extension',
-          keepMounted: true,
+          // 千万别开 keepMounted：右栏会在**后台会话**的隐藏子树里保活正文，
+          // 那时 SessionProvider 拿不到这个会话的作用域绑定，严格 session 槽位会抛
+          // `uiSession.provide: missing prop 'sessionId'`（2026-11-03 实测）。
+          keepMounted: false,
           title: function () {
             return t('tab.title');
           },
