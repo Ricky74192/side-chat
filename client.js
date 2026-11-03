@@ -417,14 +417,25 @@ window.__ModuleLoader__.load({
         return { ok: false, reason: reason, error: failure };
       }
 
+      /** 把失败原因写进子会话的标题（`session.rename` 是直连 RPC，不需要认领就能调）。 */
+      async function writeDiagnosis(childId, reason, error) {
+        const remote = ctx.get('remote');
+        if (!remote || !remote.session || typeof remote.session.rename !== 'function') return;
+        try {
+          const detail = String(reason) + ': ' + messageOf(error).replace(/\s+/g, ' ');
+          await remote.session.rename({ sessionId: childId, title: truncate('DBG ' + detail, 180) });
+        } catch (_renameFailed) {
+          /* 诊断写不进去也不影响主流程 */
+        }
+      }
+
       /** fork 一个继承主对话上下文的新会话，改个能认出来的名字，然后认领它。 */
       async function fork(parentId) {
         const childId = await ctx.sessions.fork({ sessionId: parentId });
         writeChild(parentId, childId);
         const claimed = await claim(childId);
         if (!claimed.ok) {
-          // 认领不成就别把它留在侧边栏里当垃圾：忘掉记录 + 归档。
-          clearChild(parentId);
+          await writeDiagnosis(childId, claimed.reason, claimed.error);
           archive(childId);
           throw new Error(claimed.reason + ': ' + messageOf(claimed.error));
         }
@@ -464,8 +475,14 @@ window.__ModuleLoader__.load({
               entries.set(parentId, entry);
               return entry;
             }
-            clearChild(parentId);
+            await writeDiagnosis(remembered, claimed.reason, claimed.error);
             archive(remembered);
+            // 只有「这个 id 根本不存在」才换新的；其它失败保留同一个子会话，
+            // 下次点开还是它 —— 不然每失败一次就多一条侧边栏垃圾。
+            if (claimed.reason !== 'retain') {
+              throw new Error(claimed.reason + ': ' + messageOf(claimed.error));
+            }
+            clearChild(parentId);
           }
           const entry = await fork(parentId);
           entries.set(parentId, entry);
