@@ -806,6 +806,34 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 兜住「对话外壳」的渲染错误。
+     *
+     * 不兜的话，嵌进来的宿主动话一崩，React 就把整棵子树摘掉 —— 面板只剩一片黑，
+     * 谁也看不出发生了什么（2026-11-03 就是这样黑了一次）。这里把 message 直接画出来。
+     */
+    class ShellBoundary extends React.Component {
+      constructor(props) {
+        super(props);
+        this.state = { failed: false, message: '' };
+      }
+
+      static getDerivedStateFromError(error) {
+        return { failed: true, message: messageOf(error) };
+      }
+
+      componentDidCatch(error) {
+        console.error('[side-chat] side conversation crashed:', error);
+      }
+
+      render() {
+        if (this.state.failed) {
+          return h(StateBlock, { text: '侧边对话渲染失败：' + this.state.message });
+        }
+        return this.props.children;
+      }
+    }
+
+    /**
      * 侧边 tab 的正文：认领子会话的引用 → 换作用域 → 画宿主对话外壳。
      * 组件不持有任何「每个会话一份」的写状态，全部来自 `attachments` 缓存。
      */
@@ -827,15 +855,24 @@ window.__ModuleLoader__.load({
       const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
 
-      // 会话列表：只用来找「这个主对话名下还没在用的子会话」（残留清理）。hook 必须无条件调用。
       const useSessions =
         typeof props.useSessions === 'function'
           ? props.useSessions
           : function (selector) {
               return selector(EMPTY_LIST);
             };
-      const listing = useSessions(function (state) {
-        return state;
+
+      // 会话列表：只用来找「这个主对话名下还没在用的子会话」（残留清理）。
+      // 选择器必须返回**稳定的原始值**：返回整个 state 会让 useSyncExternalStore
+      // 每次都认为快照变了（React 会报 "getSnapshot should be cached" 并反复渲染）。
+      const leftoverKey = useSessions(function (state) {
+        if (!state || !Array.isArray(state.ids) || !state.byId) return '';
+        const ids = [];
+        for (const id of state.ids) {
+          const row = state.byId[id];
+          if (row && row.parentId === parentId) ids.push(id);
+        }
+        return ids.join(',');
       });
 
       React.useEffect(
@@ -1016,7 +1053,9 @@ window.__ModuleLoader__.load({
       }
 
       const ready = entry.phase === 'ready' && entry.ref;
-      const leftovers = leftoverIds(listing, parentId, entry.childId);
+      const leftovers = (leftoverKey === '' ? [] : leftoverKey.split(',')).filter(function (id) {
+        return id !== entry.childId;
+      });
       return h(
         'div',
         { className: 'sdc-root', 'data-side-chat': 'ready' },
@@ -1036,7 +1075,11 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'sdc-body' },
           ready && typeof props.SessionProvider === 'function' && typeof props.renderSlot === 'function'
-            ? h(props.SessionProvider, { session: entry.ref }, props.renderSlot(SLOT_CHAT, {}))
+            ? h(
+                ShellBoundary,
+                null,
+                h(props.SessionProvider, { session: entry.ref }, props.renderSlot(SLOT_CHAT, {}))
+              )
             : h(StateBlock, { text: t('state.unavailable') })
         )
       );

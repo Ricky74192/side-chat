@@ -54,7 +54,15 @@ function createElement(type, props) {
 function makeReact(effects) {
   const values = [];
   let cursor = 0;
+  function FakeComponent(props) {
+    this.props = props || {};
+    this.state = {};
+  }
+  FakeComponent.prototype.setState = function (next) {
+    this.state = Object.assign({}, this.state, typeof next === 'function' ? next(this.state) : next);
+  };
   return {
+    Component: FakeComponent,
     createElement: createElement,
     useState: function (init) {
       const index = cursor;
@@ -89,7 +97,12 @@ function texts(node, out) {
     return acc;
   }
   if (node.type === 'style') return acc;
-  if (typeof node.type === 'function') return texts(node.type(node.props), acc);
+  if (typeof node.type === 'function') {
+    const proto = node.type.prototype;
+    // 类组件（错误边界）不能当函数调用；测试里不展开它。
+    if (proto && typeof proto.render === 'function') return acc;
+    return texts(node.type(node.props), acc);
+  }
   if (node.props && node.props.children) texts(node.props.children, acc);
   return acc;
 }
