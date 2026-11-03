@@ -377,10 +377,14 @@ window.__ModuleLoader__.load({
        * 真实原因带回去给界面看，而不是吞成一句「fork」。
        */
       async function claim(childId) {
+        await primeSession(childId);
         let reason = 'unknown';
         let failure;
         for (let attempt = 0; attempt < CLAIM_ATTEMPTS; attempt += 1) {
-          if (attempt > 0) await delay(CLAIM_RETRY_MS);
+          if (attempt > 0) {
+            await primeSession(childId);
+            await delay(CLAIM_RETRY_MS);
+          }
           if (attempt === 0 && typeof ctx.sessions.refresh === 'function') {
             try {
               await ctx.sessions.refresh();
@@ -417,11 +421,34 @@ window.__ModuleLoader__.load({
         return { ok: false, reason: reason, error: failure };
       }
 
-      /** 把失败原因写进子会话的标题（`session.rename` 是直连 RPC，不需要认领就能调）。 */
-      async function writeDiagnosis(childId, reason, error) {
-        const remote = ctx.get('remote');
-        if (!remote || !remote.session || typeof remote.session.rename !== 'function') return;
+      /**
+       * 让 Host 先把子会话「热起来」再认领。
+       *
+       * `session.page` 走的是 Host 的 `sessionQuery.observeSession`；刚 fork 出来的会话如果还
+       * 不在查询索引里、也不是活着的 agent，就会以 `session/not-found` 收场 —— 而
+       * `commands.list(sessionId)` 会经由 `resolveAgent` 把那个会话 **resume** 成 live，
+       * 之后的 `page` 就能从活会话读到历史。这一步失败也不要紧，认领自己会报原因。
+       */
+      async function primeSession(childId) {
         try {
+          const remote = ctx.remote;
+          if (!remote || !remote.commands || typeof remote.commands.list !== 'function') return false;
+          const result = await remote.commands.list(childId);
+          return Boolean(result && result.ok);
+        } catch (_primeFailed) {
+          return false;
+        }
+      }
+
+      /**
+       * 把失败原因写进子会话的标题（`session.rename` 是直连 RPC，不需要认领就能调）。
+       * 注意：`ctx.remote.session` 必须在 `inject` 里声明过 —— 否则受限 Context 在**取属性**时
+       * 就抛 `cannot get property "remote.session" without inject`，连 try/catch 都进不去。
+       */
+      async function writeDiagnosis(childId, reason, error) {
+        try {
+          const remote = ctx.remote;
+          if (!remote || !remote.session || typeof remote.session.rename !== 'function') return;
           const detail = String(reason) + ': ' + messageOf(error).replace(/\s+/g, ' ');
           await remote.session.rename({ sessionId: childId, title: truncate('DBG ' + detail, 180) });
         } catch (_renameFailed) {
@@ -1013,7 +1040,16 @@ window.__ModuleLoader__.load({
     // #endregion
 
     return {
-      inject: ['slots', 'locale', 'sessions', 'sidebarRight', 'sidebarRightTabs'],
+      inject: [
+        'slots',
+        'locale',
+        'sessions',
+        'sidebarRight',
+        'sidebarRightTabs',
+        'remote',
+        'remote.session',
+        'remote.commands'
+      ],
       apply: apply,
       __internals: {
         NS: NS,

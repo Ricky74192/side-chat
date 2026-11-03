@@ -376,12 +376,15 @@ async function main() {
   const plugin = base.plugin;
   const I = base.I;
   ok('工厂返回 apply', typeof plugin.apply === 'function');
-  deepEq('inject 覆盖五个必需服务', plugin.inject, [
+  deepEq('inject 覆盖必需服务（含 remote.session / remote.commands）', plugin.inject, [
     'slots',
     'locale',
     'sessions',
     'sidebarRight',
-    'sidebarRightTabs'
+    'sidebarRightTabs',
+    'remote',
+    'remote.session',
+    'remote.commands'
   ]);
   ok('导出 internals 供测试驱动', typeof I.createAttachments === 'function');
   // #endregion
