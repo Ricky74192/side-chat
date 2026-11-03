@@ -119,6 +119,11 @@ function find(node, predicate) {
   }
   if (node.type === 'style') return undefined;
   if (predicate(node)) return node;
+  if (typeof node.type === 'function') {
+    const proto = node.type.prototype;
+    if (proto && typeof proto.render === 'function') return undefined;
+    return find(node.type(node.props), predicate);
+  }
   if (node.props && node.props.children) {
     const kids = Array.isArray(node.props.children) ? node.props.children : [node.props.children];
     for (const kid of kids) {
@@ -681,10 +686,38 @@ async function main() {
   ok('条上有「重新附着」', stripText.indexOf('重新附着') >= 0, stripText);
   ok('条上有「结束」', stripText.indexOf('结束') >= 0, stripText);
   const providerNode = find(readyTab, function (node) {
-    return node.type === providerFn;
+    return node.props && node.props['data-side-chat-input'] !== undefined;
   });
-  ok('SessionProvider 拿到了侧边会话的引用', Boolean(providerNode) && providerNode.props.session === readyEntry.ref);
-  deepEq('会话槽位被渲染一次', slotCalls, ['side.chat.conversation']);
+  ok('自带输入框（不依赖宿主 ui-session）', Boolean(providerNode));
+  eq(
+    '不再走 SessionProvider',
+    find(readyTab, function (node) {
+      return node.type === providerFn;
+    }),
+    undefined
+  );
+
+  // 5.4b 历史抽取：只认 user/assistant 的 text 块
+  deepEq(
+    'readTranscript 抽出可读行',
+    K.I.readTranscript({
+      records: [
+        { event: { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: '你好' }] } } },
+        { event: { seq: 2, type: 'tool/call', data: {} } },
+        {
+          event: {
+            seq: 3,
+            type: 'assistant/message',
+            data: { content: [{ type: 'reasoning', text: '想想' }, { type: 'text', text: '答：好' }] }
+          }
+        }
+      ]
+    }),
+    [
+      { role: 'user', text: '你好', seq: 1 },
+      { role: 'assistant', text: '答：好', seq: 3 }
+    ]
+  );
 
   // 5.5 顶部条的两个按钮真的接到回调
   let reattachHits = 0;

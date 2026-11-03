@@ -65,6 +65,12 @@ window.__ModuleLoader__.load({
         'guide.description': '附着在主对话上，另开一个问题不打断它',
         'childTitle.prefix': '侧边对话',
         'note.shared': '附着主对话 · 双向独立 · 收起即归档',
+        'thread.you': '你',
+        'thread.side': '侧边',
+        'thread.empty': '还没有内容。在下面问第一句，它读得到主对话的上下文。',
+        'composer.placeholder': '在这里问，不打断主对话…',
+        'composer.hint': 'Ctrl/Cmd+Enter 发送',
+        'composer.send': '发送',
         'state.attaching': '正在附着主对话…',
         'state.failed': '附着失败：{message}',
         'state.ended': '侧边对话已结束（已归档并断开）',
@@ -90,6 +96,12 @@ window.__ModuleLoader__.load({
         'guide.description': 'Attached to the main conversation; ask without interrupting it',
         'childTitle.prefix': 'Side chat',
         'note.shared': 'Attached to main · independent · archived when closed',
+        'thread.you': 'You',
+        'thread.side': 'Side',
+        'thread.empty': 'Nothing yet. Ask the first question below; it sees the main conversation context.',
+        'composer.placeholder': 'Ask here without interrupting the main conversation…',
+        'composer.hint': 'Ctrl/Cmd+Enter to send',
+        'composer.send': 'Send',
         'state.attaching': 'Attaching to the main conversation…',
         'state.failed': 'Attach failed: {message}',
         'state.ended': 'Side chat ended (archived and detached)',
@@ -589,6 +601,40 @@ window.__ModuleLoader__.load({
         return entry;
       }
 
+      /** 读一页历史（直连 RPC；不依赖 follow 流）。 */
+      async function read(childId) {
+        const remote = ctx.remote;
+        if (!remote || !remote.session || typeof remote.session.page !== 'function') return { records: [] };
+        try {
+          const result = await remote.session.page({
+            address: { kind: 'session', sessionId: childId },
+            throughSeq: -1,
+            maxMessages: 120
+          });
+          if (!result || !result.ok) return { records: [] };
+          return result.value;
+        } catch (_readFailed) {
+          return { records: [] };
+        }
+      }
+
+      /** 发一句话（直连 RPC）。 */
+      async function send(childId, text) {
+        const remote = ctx.remote;
+        if (!remote || !remote.session || typeof remote.session.prompt !== 'function') {
+          throw new Error('prompt unavailable');
+        }
+        const result = await remote.session.prompt({
+          sessionId: childId,
+          content: [{ type: 'text', text: String(text) }],
+          mode: 'queue'
+        });
+        if (!result || !result.ok) {
+          throw new Error('prompt failed: ' + String(result && result.error && result.error.code));
+        }
+        return true;
+      }
+
       /** 清理残留：把这些子会话归档（显式点击才走这里，绝不自动扫）。 */
       function purge(ids) {
         if (!Array.isArray(ids)) return;
@@ -607,6 +653,8 @@ window.__ModuleLoader__.load({
         reattach: reattach,
         end: end,
         reopen: reopen,
+        read: read,
+        send: send,
         suspend: suspend,
         purge: purge,
         dispose: dispose
@@ -683,7 +731,96 @@ window.__ModuleLoader__.load({
     }
     // #endregion
 
-    // #region 侧边 tab 正文
+    // #region 侧边对话正文（自己渲染，不依赖宿主 ui-session）
+    /** 从一页历史里抽出可读文本行。纯函数，测试可直接喂 fixture。 */
+    function readTranscript(page) {
+      const rows = [];
+      const records = page && Array.isArray(page.records) ? page.records : [];
+      for (const record of records) {
+        const event = record && record.event;
+        if (!event || typeof event.type !== 'string') continue;
+        if (event.type !== 'user/message' && event.type !== 'assistant/message') continue;
+        const blocks = event.data && Array.isArray(event.data.content) ? event.data.content : [];
+        const text = blocks
+          .filter(function (block) {
+            return block && block.type === 'text' && typeof block.text === 'string';
+          })
+          .map(function (block) {
+            return block.text;
+          })
+          .join('\n')
+          .trim();
+        if (text === '') continue;
+        rows.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text, seq: event.seq });
+      }
+      return rows;
+    }
+
+    function SideChatBody(props) {
+      const t = props.t;
+      return h(
+        'div',
+        { className: 'sdc-thread' },
+        props.rows.length === 0
+          ? h('div', { className: 'sdc-stateText' }, t('thread.empty'))
+          : props.rows.map(function (row, index) {
+              return h(
+                'div',
+                { className: 'sdc-row', 'data-role': row.role, key: String(row.seq) + ':' + index },
+                h('div', { className: 'sdc-role' }, row.role === 'user' ? t('thread.you') : t('thread.side')),
+                h('div', { className: 'sdc-text' }, row.text)
+              );
+            })
+      );
+    }
+
+    function SideChatComposer(props) {
+      const t = props.t;
+      const [draft, setDraft] = React.useState('');
+      return h(
+        'div',
+        { className: 'sdc-composer' },
+        h('textarea', {
+          className: 'sdc-input',
+          value: draft,
+          rows: 3,
+          placeholder: t('composer.placeholder'),
+          'data-side-chat-input': '',
+          onChange: function (event) {
+            setDraft(event.target.value);
+          },
+          onKeyDown: function (event) {
+            if (event.nativeEvent && event.nativeEvent.isComposing) return;
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              if (draft.trim() !== '') props.onSubmit(draft);
+              setDraft('');
+            }
+          }
+        }),
+        h(
+          'div',
+          { className: 'sdc-actions' },
+          h('span', { className: 'sdc-hint' }, t('composer.hint')),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'sdc-send',
+              'data-side-chat-send': '',
+              disabled: props.busy === true,
+              onClick: function () {
+                if (draft.trim() === '') return;
+                props.onSubmit(draft);
+                setDraft('');
+              }
+            },
+            t('composer.send')
+          )
+        )
+      );
+    }
+    // #endregion
     /** 只画聊天流的视图：侧边对话不需要 trajectory / 视图 tab 那一套。 */
     function ChatOnlyView(props) {
       if (!props || typeof props.renderSlot !== 'function') return null;
@@ -854,6 +991,29 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
+      const [rows, setRows] = React.useState([]);
+
+      /** 读一遍历史（走 `remote.session.page`，不依赖 follow 流）。 */
+      const loadRows = React.useCallback
+        ? React.useCallback(function (childId) {
+            if (!attachments || typeof childId !== 'string') return Promise.resolve([]);
+            return attachments.read(childId).then(function (page) {
+              const next = readTranscript(page);
+              setRows(next);
+              return next;
+            }, function () {
+              return [];
+            });
+          }, [attachments])
+        : function (childId) {
+            return attachments ? attachments.read(childId).then(function (page) {
+              const next = readTranscript(page);
+              setRows(next);
+              return next;
+            }, function () {
+              return [];
+            }) : Promise.resolve([]);
+          };
 
       const useSessions =
         typeof props.useSessions === 'function'
@@ -929,7 +1089,7 @@ window.__ModuleLoader__.load({
             const running = session.getSnapshot().running === true;
             if (wasRunning && !running) {
               wasRunning = running;
-              attachments.reopen(parentId).then(setEntry, function () {});
+              loadRows(entry.childId);
               return;
             }
             wasRunning = running;
@@ -941,6 +1101,15 @@ window.__ModuleLoader__.load({
           }
         },
         [attachments, entry, parentId]
+      );
+
+      /** 拿到侧边会话后先把历史读出来。 */
+      React.useEffect(
+        function () {
+          if (!entry || entry.phase !== 'ready' || typeof entry.childId !== 'string') return;
+          loadRows(entry.childId);
+        },
+        [entry, loadRows]
       );
 
       /** 所有动作共用的「忙时忽略、错就写在脸上」外壳。 */
@@ -971,13 +1140,33 @@ window.__ModuleLoader__.load({
         });
       }
 
+      /** 发一句话：直连 `remote.session.prompt`，然后隔几次把回答读回来。 */
+      function handleSend(text) {
+        if (!attachments || !entry || typeof entry.childId !== 'string') return;
+        const childId = entry.childId;
+        act(function () {
+          return attachments.send(childId, text).then(function () {
+            const poll = function (left) {
+              return loadRows(childId).then(function () {
+                if (left <= 0) return undefined;
+                return new Promise(function (resolve) {
+                  later(function () {
+                    resolve(poll(left - 1));
+                  }, 1200);
+                });
+              });
+            };
+            return poll(5);
+          });
+        });
+      }
+
       /** 重新读一遍：把侧边对话最新的历史拉进面板。 */
       function handleReload() {
-        if (!attachments) return;
+        if (!attachments || !entry || typeof entry.childId !== 'string') return;
+        const childId = entry.childId;
         act(function () {
-          return attachments.reopen(parentId).then(function (next) {
-            setEntry(next);
-          });
+          return loadRows(childId);
         });
       }
 
@@ -1074,14 +1263,15 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sdc-body' },
-          ready && typeof props.SessionProvider === 'function' && typeof props.renderSlot === 'function'
+          ready
             ? h(
                 ShellBoundary,
-                null,
-                h(props.SessionProvider, { session: entry.ref }, props.renderSlot(SLOT_CHAT, {}))
+                { key: 'thread' },
+                h(SideChatBody, { t: t, rows: rows })
               )
             : h(StateBlock, { text: t('state.unavailable') })
-        )
+        ),
+        ready ? h(SideChatComposer, { t: t, busy: busy, onSubmit: handleSend }) : null
       );
     }
     // #endregion
@@ -1192,6 +1382,7 @@ window.__ModuleLoader__.load({
         CSS: CSS,
         resolvePhase: resolvePhase,
         leftoverIds: leftoverIds,
+        readTranscript: readTranscript,
         messageOf: messageOf,
         truncate: truncate,
         readChild: readChild,
