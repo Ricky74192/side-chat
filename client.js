@@ -175,7 +175,7 @@ window.__ModuleLoader__.load({
       '.sdc-actions{display:flex;align-items:center;gap:8px}' +
       '.sdc-hint{flex:1 1 auto;font-size:10px;color:var(--dsw-alias-label-caption)}' +
       '.sdc-send{border:none;height:24px;padding:0 12px;border-radius:var(--dsw-radius-sm,4px);' +
-      'background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-inverse,#fff);' +
+      'background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-inverse);' +
       'font:inherit;font-size:12px;cursor:pointer}' +
       '.sdc-send:disabled{opacity:.5;cursor:default}';
 
