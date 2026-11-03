@@ -876,6 +876,36 @@ window.__ModuleLoader__.load({
         [attachments, parentId]
       );
 
+      /**
+       * 一轮跑完后自动「刷新」一次。
+       *
+       * 本机 `session/follow` 的请求体过不了网关校验（`gateway/input-invalid`），
+       * 所以侧边对话拿不到实时事件帧；但 `running` 走的是另一条控制通道。
+       * 于是监听 running 由 true → false，主动重读一遍历史 —— 回答就出现在面板里了。
+       */
+      React.useEffect(
+        function () {
+          if (!attachments || !entry || !entry.ref) return undefined;
+          const session = entry.ref.binding.session;
+          let wasRunning = session.getSnapshot().running === true;
+          const check = function () {
+            const running = session.getSnapshot().running === true;
+            if (wasRunning && !running) {
+              wasRunning = running;
+              attachments.reopen(parentId).then(setEntry, function () {});
+              return;
+            }
+            wasRunning = running;
+          };
+          try {
+            return session.subscribe(check);
+          } catch (_unsubscribable) {
+            return undefined;
+          }
+        },
+        [attachments, entry, parentId]
+      );
+
       /** 所有动作共用的「忙时忽略、错就写在脸上」外壳。 */
       function act(run) {
         if (busy) return;
