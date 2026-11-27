@@ -141,10 +141,11 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-interactive-bg-hover)}' +
       '.sdc-link:disabled{opacity:.5;cursor:default}' +
       '.sdc-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}' +
-      '.sdc-state{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;' +
-      'justify-content:center;gap:10px;padding:24px 18px;text-align:center;' +
+      '.sdc-state{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:center;' +
+      'justify-content:center;gap:10px;padding:24px 12px;text-align:center;overflow:hidden;' +
       'color:var(--dsw-alias-label-tertiary);font-size:12px}' +
-      '.sdc-stateText{max-width:32em;color:var(--dsw-alias-label-secondary)}' +
+      '.sdc-stateText{width:100%;max-width:32em;color:var(--dsw-alias-label-secondary);' +
+      'white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word}' +
       '.sdc-stateAction{border:.5px solid var(--dsw-alias-border-l2);' +
       'background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);' +
       'font:inherit;font-size:11px;cursor:pointer;padding:3px 12px;' +
@@ -498,9 +499,51 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** fork 一个继承主对话上下文的新会话，改个能认出来的名字，然后认领它。 */
+      /**
+       * 主会话当前最新事件的 seq（显式 fork 边界用）。
+       * 只取最后一段事件页：throughSeq=-1 表示读到日志末端，最后一个 record 就是当前最后事件。
+       */
+      async function latestBoundary(sessionId) {
+        const remote = ctx.remote;
+        if (!remote || !remote.session || typeof remote.session.page !== 'function') return undefined;
+        try {
+          const result = await remote.session.page({
+            address: { kind: 'session', sessionId: sessionId },
+            throughSeq: -1,
+            maxMessages: 120
+          });
+          if (!result || !result.ok) return undefined;
+          const records = result.value && Array.isArray(result.value.records) ? result.value.records : [];
+          let latest;
+          for (const record of records) {
+            const seq = record && record.event && record.event.seq;
+            if (Number.isSafeInteger(seq) && seq >= 0 && (latest === undefined || seq > latest)) latest = seq;
+          }
+          return latest;
+        } catch (_pageFailed) {
+          return undefined;
+        }
+      }
+
+      /**
+       * fork 一个继承主对话上下文的新会话，改个能认出来的名字，然后认领它。
+       *
+       * 第一个轮次还在跑、还没有「完整轮次」时，Host 的默认 fork 会回
+       * `session/fork-unavailable: ... has no completed turn to fork from`。
+       * 这不是失败：显式给一个当前已存在的 `atSeq`，Host 会在开放轮次尾部补合成收尾事件。
+       * 所以这里先走默认（尽量只继承完整轮次），只在没有完整轮次时退到当前日志末端。
+       */
       async function fork(parentId) {
-        const childId = await ctx.sessions.fork({ sessionId: parentId });
+        let childId;
+        try {
+          childId = await ctx.sessions.fork({ sessionId: parentId });
+        } catch (error) {
+          const text = messageOf(error);
+          if (!/fork-unavailable|no completed turn/i.test(text)) throw error;
+          const atSeq = await latestBoundary(parentId);
+          if (atSeq === undefined) throw error;
+          childId = await ctx.sessions.fork({ sessionId: parentId, atSeq: atSeq });
+        }
         writeChild(parentId, childId);
         const claimed = await claim(childId);
         if (!claimed.ok) {

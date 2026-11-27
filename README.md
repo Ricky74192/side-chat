@@ -1,16 +1,14 @@
 # 侧边对话（side-chat）
 
-DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」，点开右侧栏就多一个附着在
-当前对话上的临时侧边对话：它读得到主对话的上下文，你在侧边问什么都不写进主对话。**
+DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」，点开右侧栏就多一个附着在当前对话上的侧边对话：它继承主对话的上下文，你在侧边问什么都不写进主对话。**
 
 ```
 ┌─────────────────────────────┬──────────────────────────────┐
-│  主对话（一个字都不会变）      │ ⟡ 附着主对话 · 双向独立  [重新附着][结束] │
+│  主对话（一个字都不会变）      │ 侧边对话 · 附着主对话          │
 │                             ├──────────────────────────────┤
-│  ...你要继续推进的内容...     │ 侧边对话（= 主对话在最近完成轮次 │
-│                             │ 处的 fork，上下文一模一样）        │
-│  [ 主对话输入框 ]             │ ...你在这问、它在这答...          │
-│                             │ [ 侧边输入框 ]                  │
+│  ...你要继续推进的内容...     │ 你：这个函数还有别的写法吗？    │
+│                             │ 侧边：有，可以改成……           │
+│  [ 主对话输入框 ]             │ [ 侧边输入框 ]                │
 └─────────────────────────────┴──────────────────────────────┘
 ```
 
@@ -22,103 +20,86 @@ DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」�
 
 侧边对话把这两件事拆开：**上下文是主对话的（fork 出来的），输出只落在侧边。**
 
-## 怎么做的（对着宿主源码核对过）
+## 实现
 
-1. **共享上下文只有一条正路**：`ctx.sessions.fork({ sessionId })`。省略 `atSeq` 时由 Host
-   自己取「最近的完整轮次前缀」；切在开启中的轮次里也会由 Host 用合成收尾补齐，不会把主
-   对话写坏。fork 出来的子会话是**另一个会话**，它的每一轮、每个工具调用都只写自己的日志 ——
-   所以「侧边用主对话的上下文，主对话不受侧边影响」是结构保证，不是约定。
-2. **侧边 tab 的座位**：`ctx.sidebarRightTabs.register({ id, kind: 'sidechat' })` 注册类型，
-   `ctx.slots.register({ name: 'sidebar.right.pane.tab', key: id })` 注册正文。
-   打开是 `ctx.sidebarRight.openTab('sidechat')`，`openTab` 自己会展开面板。
-3. **正文里怎么画「另一个会话」的对话界面**：宿主自己就是这么干的
-   （`@deepseek-ai/dsh-client-ui-subagent` 的右侧栏子智能体对话）——
-   用 `SessionProvider` 把作用域换成子会话的 `SessionReference`，再渲一个挂在它下面的
-   会话槽位；槽位里 `renderFactorySlot('conversation.content', { variant: 'embedded' })`
-   就是完整的宿主对话外壳。**输入框、停止、流式输出、工具卡片全是原生的**，
-   本插件没有重写任何聊天渲染。
-4. **附着点记在 localStorage**：`dsh.side-chat.v1.<主会话 id>` → 侧边会话 id。
-   关掉 tab 不销毁侧边会话，下次打开接着聊；点「结束」才归档并断开。
+### 1. 附着关系是另一个会话
 
-## 三个座位
+`ctx.sessions.fork({ sessionId })` 由 Host 复制主会话的事件前缀。默认取「最近一次完成的轮次」；
+如果主会话的第一个轮次还在跑、还没有完整轮次，Host 会回
+`session/fork-unavailable: ... has no completed turn to fork from`，插件这时读一次主会话的
+最新事件 `seq`，再用 `{ sessionId, atSeq }` 显式 fork。Host 会在开放轮次的尾部补合成收尾事件，
+所以第一条消息就能打开侧边对话。
+
+fork 出来的子会话是**另一个会话**：它的每一轮、每个工具调用都只写自己的日志，主对话完全不动。
+
+### 2. 三个座位
 
 | 部件 | 槽位 | 作用域 | 说明 |
 | --- | --- | --- | --- |
-| 触发按钮 | `conversation.session.header.utilities`（`order: -20`） | session | 排在宿主那几枚（-10 / -5 / 0）之前，最靠标题 |
-| 侧边 tab | `sidebar.right.pane.tab`（key = `@local/side-chat`） | session | 页类型，`multiple` 未开：每个会话只有一张侧边对话 |
-| 对话外壳 | `side.chat.conversation`（本插件自己声明的 single 子槽位） | session | 存在只为让 `SessionProvider` 换作用域 |
+| 触发按钮 | `conversation.session.header.utilities`（`order: -20`） | session | 排在宿主那几枚按钮之前，最靠标题 |
+| 侧边 tab | `sidebar.right.pane.tab`（key = `@local/side-chat`） | session | 页类型，默认每个会话一张 |
+| 子槽位 | `side.chat.conversation` | session | 预留给宿主会话外壳，当前正文不依赖它 |
 
-## 顶部那条
+### 3. 正文自己画，不依赖宿主 `ui-session`
 
-- `⟡ 附着主对话 · 双向独立 · 收起即归档` —— 一句说明，没有别的装饰。
-- **重新附着**：主对话又推进了很多时，按最新进展重建侧边对话。旧的侧边会话会被归档
-  （`archiveSession`，可逆），新的从当前主对话重新 fork。
-- **结束**：归档当前侧边会话并断开，tab 里显示「已结束 / 重新开始」。主对话一概不动。
+右侧栏是窄栏，宿主完整的 `conversation.content` 外壳在这里会触发
+`uiSession.provide: missing prop 'sessionId'` 一类的作用域问题。所以正文直接走
+两条最稳定的 Remote：
 
-## 关于“不要新建对话”（2026-11-03 实测结论）
+- `remote.session.page({ address, throughSeq: -1, maxMessages: 120 })` 读历史；
+- `remote.session.prompt({ requestId, sessionId, mode: 'queue', content, clientTimeZone })` 发送。
 
-这一条**做不到纯字面**，原因是平台约束，不是没接好线：
+输入框和发送按钮都不需要宿主会话壳；历史按 `user/message` /
+`assistant/message` 的文本块渲染，工具卡片只作为上下文存在、不展开画在窄栏里。
+发送后先轮询几次历史；同时监听子会话 `running` 由 true → false，跑完再自动重读一遍，
+所以即使本机 `session/follow` 不可靠，回答也会落进面板。
 
-- 左侧边栏 `sessionVisible()` 只对 `origin === 'subagent'` 的会话直接返回 false（另一个入口是
-  归档过滤器）。
-- 但 subagent-origin 会话**客户端不能 prompt**：`validateAddress` 与 prompt 路径都会报
-  `session/agent-busy: subagent Sessions require their durable parent address`，必须走
-  subagent delivery —— 那是「Agent 起一个任务」，不是自由对话。
-- 归档能隐藏，可归档会话的 `agent/pre-step` 会被直接 reject，答不了话。
+### 4. 附着点
 
-于是：**任何客户端创建的会话（fork / create）都必然在侧边栏出现一行。** 现在取的是能做到的折中：
+`localStorage` 的 `dsh.side-chat.v1.<主会话 id>` → 子会话 id。
 
-- **面板不显示时就归档**：tab 关掉、或切走到别的会话（正文卸载）→ `suspend()` 释放引用 + `archiveSession`，
-  侧栏那条同步消失；localStorage 里的附着记录保留，下次打开先 `unarchiveSession` 再认领，接着聊。
-- 用着的时候那一行在（标题 `侧边对话 · <主对话标题>`）。
-- 失败/重建留下的旧侧边会话会被归档，不会堆在侧栏里。
-- 历史上已经堆出来的那些：面板顶部会出现一枚 **`清理 N 个残留`** —— 数的是这个主对话名下、
-  当前没在用的子会话（侧边对话 fork 出来的子会话 `parentId` 都指回主对话；使用者自己手动
-  fork 的分叉也在里面，所以才做成「显式点一下」而不是自动扫），点一下 `archiveSession` 掉，
-  侧栏那几行立刻消失（可逆，归档视图里还在）。
+- 关掉 tab：`suspend()` 释放引用并归档子会话（左侧栏那一行同步消失），记录保留；
+  下次打开先 `unarchiveSession` 再认领，接着聊。
+- **重新附着**：按主对话最新进展重新 fork，旧侧边会话归档。
+- **结束**：归档并断开，显示「重新开始」。
+- **刷新**：重新调 `remote.session.page` 读最新历史。
+- **清理 N 个残留**：只在有本会话名下、当前没在用的子会话时出现；显式点击才归档，
+  不自动扫描（用户自己手动 fork 的分叉也挂在同一个 `parentId` 下）。
 
 ## 边界
 
-- 侧边对话是**另一个会话**，所以它会出现在侧栏的会话列表里（标题 `侧边对话 · <主对话标题>`）。
-  这是它「真独立」的代价；点「结束」或手动归档就收拾掉了。
-- 侧边对话的上下文冻结在 fork 那一刻。主对话继续推进后，想让侧边跟上就点「重新附着」。
-- 侧边对话跑的是同一个 Agent 配置，所以它也有工具权限 —— 「顺便让它去改个文件」是支持的，
-  改动落在同一个工作区里（这正是「进一步操作」）。
-- 没有会话就没有侧边栏，所以 hero 画面（未选会话）里没有入口。
+- 侧边对话是真正独立的会话，所以使用期间会在左侧栏出现一行（标题
+  `侧边对话 · <主对话标题>`）。收起/结束会归档，默认视图里就不见了。
+- 上下文冻结在 fork 那一刻。主对话继续推进后，点「重新附着」才会跟上最新进展。
+- 侧边对话运行同一个 Agent 配置，也有工具权限；改动落在同一个工作区里。
+- 没有选中会话时没有侧边栏，也没有入口。
 
 ## 安装
 
-```bash
-# 本机（desktop profile）手工 link —— profile 里的 dsh-purge-community 是 GitHub
-# Releases tarball，pnpm add 会先 HEAD github.com，本机超时，install_bundle 必然失败：
-#   1) node_modules/@local/side-chat 建 junction 指向本目录
-#   2) profile package.json 加 link: 依赖 + dsh.profile.bundles
-#   3) pnpm-lock.yaml 的 importer 补 specifier / link: 版本
-#   4) plugin_manager set_bundle target=@local/side-chat  → application: applied
-```
+desktop profile 当前是手工 link（profile 里的 `dsh-purge-community` 是 GitHub Releases
+tarball，`pnpm add` 会先 HEAD github.com，本机网络下 `install_bundle` 会超时）：
 
-新增**客户端** bundle 不需要重启宿主（客户端会自己把模块拉起来）；改 `client.js` 时宿主
-开着的 HMR 会在约 0.5s 轮询 + 一次页面 swap 后换上新的一代。
+1. `node_modules/@local/side-chat` 建 junction 指向本目录；
+2. profile `package.json` 加 `"@local/side-chat": "link:..."` 依赖，并把
+   `@local/side-chat` 放进 `dsh.profile.bundles`；
+3. `pnpm-lock.yaml` 的 importer 补 `specifier` / `link:` 版本；
+4. `plugin_manager set_bundle target=@local/side-chat enabled=true` → `application: applied`。
+
+新增客户端 bundle 不需重启宿主；HMR 会轮询文件并换上新模块。修改后如果当前页没有重新
+注册，刷新页面或新开一个窗口即可。
 
 ## 验收
 
-- 零依赖冒烟测试（114 项，不需要宿主/浏览器）：
-  `node plugins/side-chat/test/client-smoke.cjs`
-  —— 断言注册面（tab 类型 / 三个座位 / 语言包）、文案 key 一致、CSS 只用主题变量、
-  附着关系（fork / 复用 / **瞬时未物化后重试接住** / 失效重 fork / 并发去重 / 重新附着 / 结束 /
-  收起归档 / 卸载）、组件三态与回调、`resolvePhase` 判据。
-  其中 `flaky: {'side-1': 2}` 那一条是「附着失败」的回归测试：让前两次 `retain` 抛
-  `sessions.retain: unknown session`，断言第三次接住、只 fork 一次、不把自己刚建的会话归档掉。
-- 活体：`cordis_inspect_query` Client `Slots.listSubTree`
-  root=`conversation.session.header.utilities` → occupants 里应有
+- 零依赖冒烟测试（127 项，不需要宿主/浏览器）：
+
+  ```bash
+  node plugins/side-chat/test/client-smoke.cjs
+  ```
+
+  覆盖模块契约、三个座位、语言包、主题 CSS、fork/认领重试、开放首轮 `atSeq` 回退、
+  `requestId` / `clientTimeZone` 的 prompt 形状、附着/重新附着/结束/收起/卸载、
+  残留清理、组件三态与 `resolvePhase`。
+- 活体验收：`Slots.listSubTree root=conversation.session.header.utilities` 应出现
   `{"id":"side-chat-trigger","order":-20,"active":true}`；
-  root=`sidebar.right.pane.tab` → occupants 里应有 key=`@local/side-chat`。
-- 本会话**没有浏览器控制**：颜色、宽度、和 header 其它按钮的对齐是照宿主同名控件抄的，
-  但渲染观感未经肉眼确认。
-
-## 关联文件
-
-- `client.js` —— 全部逻辑（纯 JS，`window.__ModuleLoader__.load` 注册，只 `require('react')`）。
-- `index.js` —— Host 半边，空的（本插件不注册任何面向模型的内容）。
-- `cordis.patch.yml` —— bundle 的 loader 行。
-- `locale/{zh,en}.json` —— 插件管理页显示的标题与描述。
+  root=`sidebar.right.pane.tab` 应出现 key=`@local/side-chat`。
+- 本插件只依赖 `react`（宿主模块表）与主题变量，不装任何第三方运行时。

@@ -176,6 +176,9 @@ function createEnv(options) {
     retain: [],
     release: [],
     fork: [],
+    forkBounds: [],
+    pages: [],
+    prompts: [],
     rename: [],
     archive: [],
     unarchive: [],
@@ -256,6 +259,15 @@ function createEnv(options) {
     },
     fork: function (request) {
       record.fork.push(request.sessionId);
+      record.forkBounds.push(request.atSeq);
+      if (opts.noCompletedTurn instanceof Set
+        && opts.noCompletedTurn.has(request.sessionId)
+        && request.atSeq === undefined) {
+        return Promise.reject(new Error(
+          'session fork failed: session/fork-unavailable: session "' + request.sessionId
+          + '" has no completed turn to fork from'
+        ));
+      }
       forkCount += 1;
       return Promise.resolve('side-' + forkCount);
     },
@@ -278,6 +290,18 @@ function createEnv(options) {
 
   const ctx = {
     sessions: sessions,
+    remote: {
+      session: {
+        page: function (request) {
+          record.pages.push(request);
+          return Promise.resolve(opts.pageResult || { ok: true, value: { records: [] } });
+        },
+        prompt: function (request) {
+          record.prompts.push(request);
+          return Promise.resolve(opts.promptResult || { ok: true, value: {} });
+        }
+      }
+    },
     locale: {
       bind: function (ns) {
         return function (key, vars) {
@@ -527,6 +551,37 @@ async function main() {
   eq('重试到第三次才成功', flakyEnv.env.record.retain.length, 3);
   eq('认领失败不归档自己的子会话', flakyEnv.env.record.archive.length, 0);
   eq('附着关系落到 localStorage', flakyEnv.env.readStored(PREFIX + 'p2b'), 'side-1');
+
+  // 4.2c 回归：主对话的第一个轮次还在跑、尚无完整轮次 → 用当前日志末端显式 fork
+  const openTurnEnv = boot({
+    noCompletedTurn: new Set(['p2c']),
+    pageResult: {
+      ok: true,
+      value: {
+        records: [
+          { event: { seq: 7 } },
+          { event: { seq: 11 } },
+          { event: { seq: 10 } }
+        ]
+      }
+    }
+  });
+  const managerOpenTurn = openTurnEnv.I.createAttachments(openTurnEnv.env.ctx, openTurnEnv.t);
+  const openTurnEntry = await managerOpenTurn.ensure('p2c');
+  eq('开放首轮也能附着', openTurnEntry.childId, 'side-1');
+  deepEq('默认 fork 被拒后用最新事件 seq 重试', openTurnEnv.env.record.forkBounds, [undefined, 11]);
+  eq('只读一次末端事件页', openTurnEnv.env.record.pages.length, 1);
+  eq('读的正是日志末端', openTurnEnv.env.record.pages[0].throughSeq, -1);
+  eq('开放首轮的附着关系也记下', openTurnEnv.env.readStored(PREFIX + 'p2c'), 'side-1');
+
+  // 4.2d prompt 必须带齐 wire 必填项（requestId / clientTimeZone），否则网关回 gateway/input-invalid
+  await managerA.send(firstA.childId, '侧边问一句');
+  const promptRequest = A.env.record.prompts[0];
+  eq('prompt 发到侧边子会话', promptRequest.sessionId, firstA.childId);
+  eq('prompt 用 queue 模式', promptRequest.mode, 'queue');
+  eq('prompt 正文原样送出', promptRequest.content[0].text, '侧边问一句');
+  ok('prompt 带 requestId', typeof promptRequest.requestId === 'string' && promptRequest.requestId.length > 10);
+  ok('prompt 带 clientTimeZone', typeof promptRequest.clientTimeZone === 'string' && promptRequest.clientTimeZone.length > 0);
 
   // 4.3 记录失效（认领抛错）→ 丢掉重 fork（并把废会话归档，不在侧栏留垃圾）
   const staleStorage = new Map();
