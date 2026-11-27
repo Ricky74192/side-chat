@@ -85,8 +85,9 @@ tarball，`pnpm add` 会先 HEAD github.com，本机网络下 `install_bundle` �
 3. `pnpm-lock.yaml` 的 importer 补 `specifier` / `link:` 版本；
 4. `plugin_manager set_bundle target=@local/side-chat enabled=true` → `application: applied`。
 
-新增客户端 bundle 不需重启宿主；HMR 会轮询文件并换上新模块。修改后如果当前页没有重新
-注册，刷新页面或新开一个窗口即可。
+正常迭代时 HMR 会轮询文件并换上新模块；但首次安装/启用一个已经在运行的宿主，页面
+reload 可能只重放旧的模块清单，导致入口消失。最稳的是把 bundle 留在 profile 后重启宿主一次，
+之后新开窗口即可看到。
 
 ## 验收
 
