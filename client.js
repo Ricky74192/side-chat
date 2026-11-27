@@ -65,12 +65,6 @@ window.__ModuleLoader__.load({
         'guide.description': '附着在主对话上，另开一个问题不打断它',
         'childTitle.prefix': '侧边对话',
         'note.shared': '附着主对话 · 双向独立 · 收起即归档',
-        'thread.you': '你',
-        'thread.side': '侧边',
-        'thread.empty': '还没有内容。在下面问第一句，它读得到主对话的上下文。',
-        'composer.placeholder': '在这里问，不打断主对话…',
-        'composer.hint': 'Ctrl/Cmd+Enter 发送',
-        'composer.send': '发送',
         'state.attaching': '正在附着主对话…',
         'state.failed': '附着失败：{message}',
         'state.ended': '侧边对话已结束（已归档并断开）',
@@ -96,12 +90,6 @@ window.__ModuleLoader__.load({
         'guide.description': 'Attached to the main conversation; ask without interrupting it',
         'childTitle.prefix': 'Side chat',
         'note.shared': 'Attached to main · independent · archived when closed',
-        'thread.you': 'You',
-        'thread.side': 'Side',
-        'thread.empty': 'Nothing yet. Ask the first question below; it sees the main conversation context.',
-        'composer.placeholder': 'Ask here without interrupting the main conversation…',
-        'composer.hint': 'Ctrl/Cmd+Enter to send',
-        'composer.send': 'Send',
         'state.attaching': 'Attaching to the main conversation…',
         'state.failed': 'Attach failed: {message}',
         'state.ended': 'Side chat ended (archived and detached)',
@@ -124,8 +112,7 @@ window.__ModuleLoader__.load({
     // 所有颜色都走 --dsw-alias-* / --dsw-radius-*，深浅色主题自动跟随。
     const CSS =
       '.sdc-root{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;' +
-      'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);' +
-      'font-size:12px;line-height:1.5}' +
+      'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}' +
       '.sdc-strip{flex:none;display:flex;align-items:center;gap:6px;min-width:0;' +
       'padding:4px 8px 4px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);' +
       'color:var(--dsw-alias-label-tertiary);font-size:11px}' +
@@ -159,26 +146,7 @@ window.__ModuleLoader__.load({
       'background:var(--dsw-alias-interactive-bg-hover)}' +
       '.sdc-trigger:focus-visible{outline:none;color:var(--dsw-alias-label-primary);' +
       'background:var(--dsw-alias-interactive-bg-hover)}' +
-      '.sdc-trigger svg{flex:none}' +
-      '.sdc-thread{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;' +
-      'padding:10px 12px}' +
-      '.sdc-row{display:flex;flex-direction:column;gap:2px}' +
-      '.sdc-role{font-size:10px;letter-spacing:.04em;color:var(--dsw-alias-label-caption)}' +
-      '.sdc-row[data-role="user"] .sdc-role{color:var(--dsw-alias-brand-primary)}' +
-      '.sdc-text{font-size:12px;line-height:1.6;white-space:pre-wrap;word-break:break-word;' +
-      'color:var(--dsw-alias-label-primary)}' +
-      '.sdc-composer{flex:none;border-top:.5px solid var(--dsw-alias-border-l3);padding:8px 10px;' +
-      'display:flex;flex-direction:column;gap:6px}' +
-      '.sdc-input{width:100%;box-sizing:border-box;resize:vertical;min-height:56px;max-height:180px;' +
-      'font:inherit;font-size:12px;line-height:1.6;padding:6px 8px;border-radius:var(--dsw-radius-sm,4px);' +
-      'border:.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);' +
-      'color:var(--dsw-alias-label-primary);outline:none}' +
-      '.sdc-actions{display:flex;align-items:center;gap:8px}' +
-      '.sdc-hint{flex:1 1 auto;font-size:10px;color:var(--dsw-alias-label-caption)}' +
-      '.sdc-send{border:none;height:24px;padding:0 12px;border-radius:var(--dsw-radius-sm,4px);' +
-      'background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-inverse);' +
-      'font:inherit;font-size:12px;cursor:pointer}' +
-      '.sdc-send:disabled{opacity:.5;cursor:default}';
+      '.sdc-trigger svg{flex:none}';
 
     // #region 小工具
     function messageOf(error) {
@@ -663,53 +631,6 @@ window.__ModuleLoader__.load({
         return entry;
       }
 
-      /** 读一页历史（直连 RPC；不依赖 follow 流）。 */
-      async function read(childId) {
-        const remote = ctx.remote;
-        if (!remote || !remote.session || typeof remote.session.page !== 'function') return { records: [] };
-        try {
-          const result = await remote.session.page({
-            address: { kind: 'session', sessionId: childId },
-            throughSeq: -1,
-            maxMessages: 120
-          });
-          if (!result || !result.ok) return { records: [] };
-          return result.value;
-        } catch (_readFailed) {
-          return { records: [] };
-        }
-      }
-
-      /** 发一句话（直连 RPC）。 */
-      async function send(childId, text) {
-        const remote = ctx.remote;
-        if (!remote || !remote.session || typeof remote.session.prompt !== 'function') {
-          throw new Error('prompt unavailable');
-        }
-        // 请求形状必须和宿主客户端一模一样：`requestId` 与 `clientTimeZone` 都是 wire 必填项，
-        // 少了任何一个网关就回 `gateway/input-invalid`（2026-11-03 实测）。
-        let clientTimeZone;
-        try {
-          clientTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-          if (typeof clientTimeZone !== 'string' || clientTimeZone === '') clientTimeZone = 'UTC';
-        } catch (_noIntl) {
-          clientTimeZone = 'UTC';
-        }
-        const requestId =
-          'side-chat-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-        const result = await remote.session.prompt({
-          requestId: requestId,
-          sessionId: childId,
-          mode: 'queue',
-          content: [{ type: 'text', text: String(text) }],
-          clientTimeZone: clientTimeZone
-        });
-        if (!result || !result.ok) {
-          throw new Error('prompt failed: ' + String(result && result.error && result.error.code));
-        }
-        return true;
-      }
-
       /** 清理残留：把这些子会话归档（显式点击才走这里，绝不自动扫）。 */
       function purge(ids) {
         if (!Array.isArray(ids)) return;
@@ -728,8 +649,6 @@ window.__ModuleLoader__.load({
         reattach: reattach,
         end: end,
         reopen: reopen,
-        read: read,
-        send: send,
         suspend: suspend,
         purge: purge,
         dispose: dispose
@@ -806,98 +725,9 @@ window.__ModuleLoader__.load({
     }
     // #endregion
 
-    // #region 侧边对话正文（自己渲染，不依赖宿主 ui-session）
-    /** 从一页历史里抽出可读文本行。纯函数，测试可直接喂 fixture。 */
-    function readTranscript(page) {
-      const rows = [];
-      const records = page && Array.isArray(page.records) ? page.records : [];
-      for (const record of records) {
-        const event = record && record.event;
-        if (!event || typeof event.type !== 'string') continue;
-        if (event.type !== 'user/message' && event.type !== 'assistant/message') continue;
-        const blocks = event.data && Array.isArray(event.data.content) ? event.data.content : [];
-        const text = blocks
-          .filter(function (block) {
-            return block && block.type === 'text' && typeof block.text === 'string';
-          })
-          .map(function (block) {
-            return block.text;
-          })
-          .join('\n')
-          .trim();
-        if (text === '') continue;
-        rows.push({ role: event.type === 'user/message' ? 'user' : 'assistant', text: text, seq: event.seq });
-      }
-      return rows;
-    }
-
-    function SideChatBody(props) {
-      const t = props.t;
-      return h(
-        'div',
-        { className: 'sdc-thread' },
-        props.rows.length === 0
-          ? h('div', { className: 'sdc-stateText' }, t('thread.empty'))
-          : props.rows.map(function (row, index) {
-              return h(
-                'div',
-                { className: 'sdc-row', 'data-role': row.role, key: String(row.seq) + ':' + index },
-                h('div', { className: 'sdc-role' }, row.role === 'user' ? t('thread.you') : t('thread.side')),
-                h('div', { className: 'sdc-text' }, row.text)
-              );
-            })
-      );
-    }
-
-    function SideChatComposer(props) {
-      const t = props.t;
-      const [draft, setDraft] = React.useState('');
-      return h(
-        'div',
-        { className: 'sdc-composer' },
-        h('textarea', {
-          className: 'sdc-input',
-          value: draft,
-          rows: 3,
-          placeholder: t('composer.placeholder'),
-          'data-side-chat-input': '',
-          onChange: function (event) {
-            setDraft(event.target.value);
-          },
-          onKeyDown: function (event) {
-            if (event.nativeEvent && event.nativeEvent.isComposing) return;
-            // 和主对话一致：Enter 发送，Shift+Enter 换行。
-            if (event.key === 'Enter' && !event.shiftKey) {
-              event.preventDefault();
-              if (draft.trim() === '') return;
-              props.onSubmit(draft);
-              setDraft('');
-            }
-          }
-        }),
-        h(
-          'div',
-          { className: 'sdc-actions' },
-          h('span', { className: 'sdc-hint' }, t('composer.hint')),
-          h(
-            'button',
-            {
-              type: 'button',
-              className: 'sdc-send',
-              'data-side-chat-send': '',
-              disabled: props.busy === true,
-              onClick: function () {
-                if (draft.trim() === '') return;
-                props.onSubmit(draft);
-                setDraft('');
-              }
-            },
-            t('composer.send')
-          )
-        )
-      );
-    }
-    // #endregion
+    // #region 侧边对话正文（复用宿主 conversation.content）
+    // 主对话正文和输入框都由宿主 `conversation.content` 工厂槽渲染；
+    // 这里只提供固定 chat 视图的包装，不重写任何输入控件。
     /** 只画聊天流的视图：侧边对话不需要 trajectory / 视图 tab 那一套。 */
     function ChatOnlyView(props) {
       if (!props || typeof props.renderSlot !== 'function') return null;
@@ -1068,29 +898,6 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
-      const [rows, setRows] = React.useState([]);
-
-      /** 读一遍历史（走 `remote.session.page`，不依赖 follow 流）。 */
-      const loadRows = React.useCallback
-        ? React.useCallback(function (childId) {
-            if (!attachments || typeof childId !== 'string') return Promise.resolve([]);
-            return attachments.read(childId).then(function (page) {
-              const next = readTranscript(page);
-              setRows(next);
-              return next;
-            }, function () {
-              return [];
-            });
-          }, [attachments])
-        : function (childId) {
-            return attachments ? attachments.read(childId).then(function (page) {
-              const next = readTranscript(page);
-              setRows(next);
-              return next;
-            }, function () {
-              return [];
-            }) : Promise.resolve([]);
-          };
 
       const useSessions =
         typeof props.useSessions === 'function'
@@ -1150,45 +957,6 @@ window.__ModuleLoader__.load({
         [attachments, parentId]
       );
 
-      /**
-       * 一轮跑完后自动「刷新」一次。
-       *
-       * 本机 `session/follow` 的请求体过不了网关校验（`gateway/input-invalid`），
-       * 所以侧边对话拿不到实时事件帧；但 `running` 走的是另一条控制通道。
-       * 于是监听 running 由 true → false，主动重读一遍历史 —— 回答就出现在面板里了。
-       */
-      React.useEffect(
-        function () {
-          if (!attachments || !entry || !entry.ref) return undefined;
-          const session = entry.ref.binding.session;
-          let wasRunning = session.getSnapshot().running === true;
-          const check = function () {
-            const running = session.getSnapshot().running === true;
-            if (wasRunning && !running) {
-              wasRunning = running;
-              loadRows(entry.childId);
-              return;
-            }
-            wasRunning = running;
-          };
-          try {
-            return session.subscribe(check);
-          } catch (_unsubscribable) {
-            return undefined;
-          }
-        },
-        [attachments, entry, parentId]
-      );
-
-      /** 拿到侧边会话后先把历史读出来。 */
-      React.useEffect(
-        function () {
-          if (!entry || entry.phase !== 'ready' || typeof entry.childId !== 'string') return;
-          loadRows(entry.childId);
-        },
-        [entry, loadRows]
-      );
-
       /** 所有动作共用的「忙时忽略、错就写在脸上」外壳。 */
       function act(run) {
         if (busy) return;
@@ -1217,33 +985,16 @@ window.__ModuleLoader__.load({
         });
       }
 
-      /** 发一句话：直连 `remote.session.prompt`，然后隔几次把回答读回来。 */
-      function handleSend(text) {
-        if (!attachments || !entry || typeof entry.childId !== 'string') return;
-        const childId = entry.childId;
-        act(function () {
-          return attachments.send(childId, text).then(function () {
-            const poll = function (left) {
-              return loadRows(childId).then(function () {
-                if (left <= 0) return undefined;
-                return new Promise(function (resolve) {
-                  later(function () {
-                    resolve(poll(left - 1));
-                  }, 1200);
-                });
-              });
-            };
-            return poll(5);
-          });
-        });
-      }
-
-      /** 重新读一遍：把侧边对话最新的历史拉进面板。 */
+      /**
+       * 重新认领一次：丢掉旧的 SessionReference，重新 retain。
+       * 宿主对话壳自己负责历史/流式；这里只在连接质量差时给用户一个手动重连入口。
+       */
       function handleReload() {
-        if (!attachments || !entry || typeof entry.childId !== 'string') return;
-        const childId = entry.childId;
+        if (!attachments) return;
         act(function () {
-          return loadRows(childId);
+          return attachments.reopen(parentId).then(function (next) {
+            setEntry(next);
+          });
         });
       }
 
@@ -1340,15 +1091,14 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'sdc-body' },
-          ready
+          ready && typeof props.SessionProvider === 'function' && typeof props.renderSlot === 'function'
             ? h(
-                ShellBoundary,
-                { key: 'thread' },
-                h(SideChatBody, { t: t, rows: rows })
+                props.SessionProvider,
+                { session: entry.ref, key: 'thread' },
+                h(ShellBoundary, null, props.renderSlot(SLOT_CHAT, {}))
               )
             : h(StateBlock, { text: t('state.unavailable') })
-        ),
-        ready ? h(SideChatComposer, { t: t, busy: busy, onSubmit: handleSend }) : null
+        )
       );
     }
     // #endregion
@@ -1459,7 +1209,6 @@ window.__ModuleLoader__.load({
         CSS: CSS,
         resolvePhase: resolvePhase,
         leftoverIds: leftoverIds,
-        readTranscript: readTranscript,
         messageOf: messageOf,
         truncate: truncate,
         readChild: readChild,

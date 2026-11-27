@@ -178,7 +178,6 @@ function createEnv(options) {
     fork: [],
     forkBounds: [],
     pages: [],
-    prompts: [],
     rename: [],
     archive: [],
     unarchive: [],
@@ -295,10 +294,6 @@ function createEnv(options) {
         page: function (request) {
           record.pages.push(request);
           return Promise.resolve(opts.pageResult || { ok: true, value: { records: [] } });
-        },
-        prompt: function (request) {
-          record.prompts.push(request);
-          return Promise.resolve(opts.promptResult || { ok: true, value: {} });
         }
       }
     },
@@ -574,15 +569,6 @@ async function main() {
   eq('读的正是日志末端', openTurnEnv.env.record.pages[0].throughSeq, -1);
   eq('开放首轮的附着关系也记下', openTurnEnv.env.readStored(PREFIX + 'p2c'), 'side-1');
 
-  // 4.2d prompt 必须带齐 wire 必填项（requestId / clientTimeZone），否则网关回 gateway/input-invalid
-  await managerA.send(firstA.childId, '侧边问一句');
-  const promptRequest = A.env.record.prompts[0];
-  eq('prompt 发到侧边子会话', promptRequest.sessionId, firstA.childId);
-  eq('prompt 用 queue 模式', promptRequest.mode, 'queue');
-  eq('prompt 正文原样送出', promptRequest.content[0].text, '侧边问一句');
-  ok('prompt 带 requestId', typeof promptRequest.requestId === 'string' && promptRequest.requestId.length > 10);
-  ok('prompt 带 clientTimeZone', typeof promptRequest.clientTimeZone === 'string' && promptRequest.clientTimeZone.length > 0);
-
   // 4.3 记录失效（认领抛错）→ 丢掉重 fork（并把废会话归档，不在侧栏留垃圾）
   const staleStorage = new Map();
   staleStorage.set(PREFIX + 'p3', 'ghost');
@@ -741,38 +727,14 @@ async function main() {
   ok('条上有「重新附着」', stripText.indexOf('重新附着') >= 0, stripText);
   ok('条上有「结束」', stripText.indexOf('结束') >= 0, stripText);
   const providerNode = find(readyTab, function (node) {
-    return node.props && node.props['data-side-chat-input'] !== undefined;
+    return node.type === providerFn;
   });
-  ok('自带输入框（不依赖宿主 ui-session）', Boolean(providerNode));
-  eq(
-    '不再走 SessionProvider',
-    find(readyTab, function (node) {
-      return node.type === providerFn;
-    }),
-    undefined
-  );
-
-  // 5.4b 历史抽取：只认 user/assistant 的 text 块
-  deepEq(
-    'readTranscript 抽出可读行',
-    K.I.readTranscript({
-      records: [
-        { event: { seq: 1, type: 'user/message', data: { content: [{ type: 'text', text: '你好' }] } } },
-        { event: { seq: 2, type: 'tool/call', data: {} } },
-        {
-          event: {
-            seq: 3,
-            type: 'assistant/message',
-            data: { content: [{ type: 'reasoning', text: '想想' }, { type: 'text', text: '答：好' }] }
-          }
-        }
-      ]
-    }),
-    [
-      { role: 'user', text: '你好', seq: 1 },
-      { role: 'assistant', text: '答：好', seq: 3 }
-    ]
-  );
+  ok('走宿主的 SessionProvider', Boolean(providerNode));
+  ok('SessionProvider 拿到侧边会话引用', providerNode && providerNode.props.session === readyEntry.ref);
+  ok('不再自造输入框', find(readyTab, function (node) {
+    return node.props && node.props['data-side-chat-input'] !== undefined;
+  }) === undefined);
+  eq('正文槽位交给宿主会话壳', slotCalls[0], 'side.chat.conversation');
 
   // 5.5 顶部条的两个按钮真的接到回调
   let reattachHits = 0;

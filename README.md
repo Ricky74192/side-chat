@@ -8,7 +8,7 @@ DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」�
 │                             ├──────────────────────────────┤
 │  ...你要继续推进的内容...     │ 你：这个函数还有别的写法吗？    │
 │                             │ 侧边：有，可以改成……           │
-│  [ 主对话输入框 ]             │ [ 侧边输入框 ]                │
+│  [ 主对话输入框 ]             │ [ 同一个宿主输入框 ]           │
 └─────────────────────────────┴──────────────────────────────┘
 ```
 
@@ -38,21 +38,25 @@ fork 出来的子会话是**另一个会话**：它的每一轮、每个工具�
 | --- | --- | --- | --- |
 | 触发按钮 | `conversation.session.header.utilities`（`order: -20`） | session | 排在宿主那几枚按钮之前，最靠标题 |
 | 侧边 tab | `sidebar.right.pane.tab`（key = `@local/side-chat`） | session | 页类型，默认每个会话一张 |
-| 子槽位 | `side.chat.conversation` | session | 预留给宿主会话外壳，当前正文不依赖它 |
+| 子槽位 | `side.chat.conversation` | session | `SessionProvider` 换成侧边会话后，渲染完整宿主对话正文 |
 
-### 3. 正文自己画，不依赖宿主 `ui-session`
+### 3. 正文直接复用主对话的 `conversation.content`
 
-右侧栏是窄栏，宿主完整的 `conversation.content` 外壳在这里会触发
-`uiSession.provide: missing prop 'sessionId'` 一类的作用域问题。所以正文直接走
-两条最稳定的 Remote：
+不是只模仿样式，而是把宿主自己的对话正文和输入框整块搬进右侧栏：
 
-- `remote.session.page({ address, throughSeq: -1, maxMessages: 120 })` 读历史；
-- `remote.session.prompt({ requestId, sessionId, mode: 'queue', content, clientTimeZone })` 发送。
+1. `SideChatTab` 从 tab props 拿 `SessionProvider` 和 `renderSlot`；
+2. 用 `SessionProvider session={entry.ref}` 把作用域切到侧边子会话；
+3. 在子槽位 `side.chat.conversation` 里调
+   `renderFactorySlot('conversation.content', { variant: 'embedded', phase, hero }, { slots: { views: FixedChatConversationView } })`。
 
-输入框和发送按钮都不需要宿主会话壳；历史按 `user/message` /
-`assistant/message` 的文本块渲染，工具卡片只作为上下文存在、不展开画在窄栏里。
-发送后先轮询几次历史；同时监听子会话 `running` 由 true → false，跑完再自动重读一遍，
-所以即使本机 `session/follow` 不可靠，回答也会落进面板。
+主对话框的真实代码在 `@deepseek-ai/dsh-client-ui-conversation`：
+`skeleton/ConversationContent.tsx` 渲 `conversation.composer.bar`，
+`skeleton/InputBar.tsx` 的 `InputBar` 就是主输入框（Lexical 编辑器、附件、模型选择、
+权限模式、发送/停止按钮全在宿主里）。本插件不重写任何输入控件，所以侧边的输入框、
+Enter 发送、流式输出、工具卡片和主对话完全同一份实现。
+
+`FixedChatConversationView` 只把视图固定成 `conversation.session` 的 `chat` 视图，
+避免窄栏里再出现 trajectory 等视图 tab。
 
 ### 4. 附着点
 
@@ -62,7 +66,7 @@ fork 出来的子会话是**另一个会话**：它的每一轮、每个工具�
   下次打开先 `unarchiveSession` 再认领，接着聊。
 - **重新附着**：按主对话最新进展重新 fork，旧侧边会话归档。
 - **结束**：归档并断开，显示「重新开始」。
-- **刷新**：重新调 `remote.session.page` 读最新历史。
+- **刷新**：重新 retain 一次子会话引用（连接状态异常时的手动重连入口）。
 - **清理 N 个残留**：只在有本会话名下、当前没在用的子会话时出现；显式点击才归档，
   不自动扫描（用户自己手动 fork 的分叉也挂在同一个 `parentId` 下）。
 
@@ -91,15 +95,15 @@ reload 可能只重放旧的模块清单，导致入口消失。最稳的是把 
 
 ## 验收
 
-- 零依赖冒烟测试（127 项，不需要宿主/浏览器）：
+- 零依赖冒烟测试（123 项，不需要宿主/浏览器）：
 
   ```bash
   node plugins/side-chat/test/client-smoke.cjs
   ```
 
   覆盖模块契约、三个座位、语言包、主题 CSS、fork/认领重试、开放首轮 `atSeq` 回退、
-  `requestId` / `clientTimeZone` 的 prompt 形状、附着/重新附着/结束/收起/卸载、
-  残留清理、组件三态与 `resolvePhase`。
+  `SessionProvider` 包裹与子槽位、`conversation.content` 的 embedded 渲染、
+  附着/重新附着/结束/收起/卸载、残留清理、组件三态与 `resolvePhase`。
 - 活体验收：`Slots.listSubTree root=conversation.session.header.utilities` 应出现
   `{"id":"side-chat-trigger","order":-20,"active":true}`；
   root=`sidebar.right.pane.tab` 应出现 key=`@local/side-chat`。
