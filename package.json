@@ -1,9 +1,9 @@
 {
   "name": "@local/side-chat",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "type": "module",
-  "description": "侧边对话：在右侧栏开一个附着于当前对话、共享上下文的临时侧边对话；侧边对话读得到主对话的上下文，主对话不受它影响。",
+  "description": "侧边对话：在右侧栏开多个附着于当前对话、共享上下文的临时侧边对话；每个 tab 独立会话，侧边读得到主对话上下文，主对话不受影响。",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

@@ -531,7 +531,7 @@ async function main() {
     }),
     []
   );
-  ok('用到的 key 数量合理（≥ 15）', used.size >= 15, 'used=' + used.size);
+  ok('用到的 key 数量合理（≥ 10）', used.size >= 10, 'used=' + used.size);
   ok('CSS 只引用主题变量', /--dsw-alias-|--dsw-radius-/.test(I.CSS) && !/#[0-9a-fA-F]{3,6}\b/.test(I.CSS));
   ok('CSS 带插件前缀', I.CSS.indexOf('.sdc-') === 0);
   // #endregion
@@ -741,6 +741,7 @@ async function main() {
   eq('悬停提示写明不改动主对话', trigger.props.title.indexOf('不改动主对话') >= 0, true);
   trigger.props.onClick({ preventDefault: function () {}, stopPropagation: function () {} });
   eq('点一下打开 sidechat tab', G.env.record.openTab[0].kind, 'sidechat');
+  eq('打开时优先新 pane', G.env.record.openTab[0].options.preferNewPane, true);
   eq('只开一个 tab', G.env.record.openTab.length, 1);
 
   // 5.2 openTab 抛错也不外溢
@@ -801,10 +802,7 @@ async function main() {
     }
   });
   eq('ready 态标记', readyTab.props['data-side-chat'], 'ready');
-  const stripText = texts(readyTab).join(' ');
-  ok('条上写着「附着主对话」', stripText.indexOf('附着主对话') >= 0, stripText);
-  ok('条上有「重新附着」', stripText.indexOf('重新附着') >= 0, stripText);
-  ok('条上有「结束」', stripText.indexOf('结束') >= 0, stripText);
+  ok('不再渲染顶部控制条', texts(readyTab).join(' ').indexOf('附着主对话') === -1, texts(readyTab).join(' '));
   const providerNode = findThroughClasses(readyTab, function (node) {
     return node.type === providerFn;
   });
@@ -815,104 +813,30 @@ async function main() {
   }) === undefined);
   eq('正文槽位交给宿主会话壳', slotCalls[0], 'side.chat.conversation');
 
-  // 5.5 顶部条的两个按钮真的接到回调
-  let reattachHits = 0;
-  let endHits = 0;
-  const strip = K.I.SideChatStrip({
+  // 5.5 多开：每个 tab id 一个独立子会话，不互相覆盖
+  eq('tab 类型允许开多个', K.env.record.tabTypes[0].multiple, true);
+  const tabA = await runtimeK.attachments.ensure('tab-a', 'p9');
+  const tabB = await runtimeK.attachments.ensure('tab-b', 'p9');
+  ok('两个 tab 拿到不同侧边会话', tabA.childId !== tabB.childId, tabA.childId + ' vs ' + tabB.childId);
+  eq('tab A 的附着记录按 tab id 存', K.env.readStored(I.STORAGE_PREFIX + 'tab-a'), tabA.childId);
+  eq('tab B 的附着记录按 tab id 存', K.env.readStored(I.STORAGE_PREFIX + 'tab-b'), tabB.childId);
+  const tabReady = K.I.SideChatTab({
     t: K.t,
-    busy: false,
-    onReattach: function () {
-      reattachHits += 1;
+    sessionId: 'p9',
+    useTabInfo: function () {
+      return { tab: { id: 'tab-a' } };
     },
-    onEnd: function () {
-      endHits += 1;
+    SessionProvider: providerFn,
+    renderSlot: function () {
+      return 'tab-a-conversation';
     }
   });
-  const reattachBtn = find(strip, function (node) {
-    return node.props && node.props['data-side-chat-reattach'] !== undefined;
-  });
-  const endBtn = find(strip, function (node) {
-    return node.props && node.props['data-side-chat-end'] !== undefined;
-  });
-  reattachBtn.props.onClick();
-  endBtn.props.onClick();
-  eq('「重新附着」接上回调', reattachHits, 1);
-  eq('「结束」接上回调', endHits, 1);
+  eq('tab 正文用自己的子会话', tabReady.props['data-side-chat'], 'ready');
+  eq('tab 正文的 SessionProvider 用 tab A 的引用', findThroughClasses(tabReady, function (node) {
+    return node.type === providerFn;
+  }).props.session === tabA.ref, true);
 
-  // 5.6 忙碌时两个按钮禁用
-  const busyStrip = K.I.SideChatStrip({ t: K.t, busy: true, onReattach: function () {}, onEnd: function () {} });
-  const busyBtn = find(busyStrip, function (node) {
-    return node.props && node.props['data-side-chat-end'] !== undefined;
-  });
-  eq('忙碌时禁用', busyBtn.props.disabled, true);
-
-  // 5.6b 残留清理：有残留才出按钮，点了只归档点名的那些
-  const sweepCalls = [];
-  const sweepStrip = K.I.SideChatStrip({
-    t: K.t,
-    busy: false,
-    leftovers: ['stale-1', 'stale-2'],
-    onSweep: function () {
-      sweepCalls.push('sweep');
-    },
-    onReattach: function () {},
-    onEnd: function () {}
-  });
-  const sweepBtn = find(sweepStrip, function (node) {
-    return node.props && node.props['data-side-chat-sweep'] !== undefined;
-  });
-  ok('有残留时出清理按钮', Boolean(sweepBtn));
-  ok('清理按钮写着数量', texts(sweepStrip).join(' ').indexOf('2') >= 0, texts(sweepStrip).join(' '));
-  sweepBtn.props.onClick();
-  eq('清理按钮接上回调', sweepCalls.length, 1);
-  const noSweep = K.I.SideChatStrip({
-    t: K.t,
-    busy: false,
-    leftovers: [],
-    onReattach: function () {},
-    onEnd: function () {}
-  });
-  eq(
-    '没有残留就不出按钮',
-    find(noSweep, function (node) {
-      return node.props && node.props['data-side-chat-sweep'] !== undefined;
-    }),
-    undefined
-  );
-
-  // 5.6c 残留判定：只认 parentId 指回这个主对话、且不是当前那个的
-  deepEq(
-    '残留只挑这个主对话名下的',
-    K.I.leftoverIds(
-      {
-        ids: ['me', 'stale-1', 'other', 'stale-2'],
-        byId: {
-          me: { id: 'me', parentId: 'p1' },
-          'stale-1': { id: 'stale-1', parentId: 'p1' },
-          other: { id: 'other', parentId: 'p2' },
-          'stale-2': { id: 'stale-2', parentId: 'p1' }
-        }
-      },
-      'p1',
-      'me'
-    ),
-    ['stale-1', 'stale-2']
-  );
-  deepEq('没有列表时返回空', K.I.leftoverIds(undefined, 'p1', 'me'), []);
-
-  // 5.6d purge 只归档点名的 id
-  const purgeEnv = boot();
-  const purgeManager = purgeEnv.I.createAttachments(purgeEnv.env.ctx, purgeEnv.t);
-  purgeManager.purge(['stale-1', 'stale-2']);
-  deepEq(
-    'purge 归档点名的两个',
-    purgeEnv.env.record.archive.map(function (row) {
-      return row.id;
-    }),
-    ['stale-1', 'stale-2']
-  );
-
-  // 5.7 宿主能力缺失时给一句话而不是崩溃
+  // 5.6 宿主能力缺失时给一句话而不是崩溃
   const unavailable = K.I.SideChatConversation({ t: K.t });
   ok('缺能力时降级成提示', texts(unavailable).join(' ').indexOf('不可用') >= 0, texts(unavailable).join(' '));
 

@@ -1,6 +1,6 @@
 # 侧边对话（side-chat）
 
-DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」，点开右侧栏就多一个附着在当前对话上的侧边对话：它继承主对话的上下文，你在侧边问什么都不写进主对话。**
+DSH Web UI 的客户端插件。**会话 header 里多一枚「侧边对话」，点开右侧栏就多一个附着在当前对话上的侧边对话：它继承主对话的上下文，你在侧边问什么都不写进主对话。再次点击会开一个新的侧边对话 tab，每个 tab 是独立会话。**
 
 ```
 ┌─────────────────────────────┬──────────────────────────────┐
@@ -37,7 +37,7 @@ fork 出来的子会话是**另一个会话**：它的每一轮、每个工具�
 | 部件 | 槽位 | 作用域 | 说明 |
 | --- | --- | --- | --- |
 | 触发按钮 | `conversation.session.header.utilities`（`order: -20`） | session | 排在宿主那几枚按钮之前，最靠标题 |
-| 侧边 tab | `sidebar.right.pane.tab`（key = `@local/side-chat`） | session | 页类型，默认每个会话一张 |
+| 侧边 tab | `sidebar.right.pane.tab`（key = `@local/side-chat`） | session | 页类型，`multiple: true`，每次点击开一张新 tab |
 | 子槽位 | `side.chat.conversation` | session | `SessionProvider` 换成侧边会话后，渲染完整宿主对话正文 |
 
 ### 3. 正文直接复用主对话的 `conversation.content`
@@ -69,23 +69,22 @@ Enter 发送、流式输出、工具卡片和主对话完全同一份实现。
 （本轮已按真实 API 修掉并加回归断言）。另外读日志末端要**省略 `throughSeq`**；
 `throughSeq: -1` 表示“第一条事件之前”，分页器会返回空页，继承切点就会算成 0。
 
-### 4. 附着点
+### 4. 多开与附着点
 
-`localStorage` 的 `dsh.side-chat.v1.<主会话 id>` → 子会话 id。
+右侧栏 tab 类型声明了 `multiple: true`，header 按钮每次点击都调用
+`ctx.sidebarRight.openTab('sidechat', { preferNewPane: true })`：能在右栏拆出新 pane 就拆，
+否则开成新的 tab。每个 tab 的 `tab.id` 就是该侧边会话的 key，附着关系记在
+`localStorage` 的 `dsh.side-chat.v1.<tab id>` → 子会话 id，互不覆盖。
 
-- 关掉 tab：`suspend()` 释放引用并归档子会话（左侧栏那一行同步消失），记录保留；
-  下次打开先 `unarchiveSession` 再认领，接着聊。
-- **重新附着**：按主对话最新进展重新 fork，旧侧边会话归档。
-- **结束**：归档并断开，显示「重新开始」。
-- **刷新**：重新 retain 一次子会话引用（连接状态异常时的手动重连入口）。
-- **清理 N 个残留**：只在有本会话名下、当前没在用的子会话时出现；显式点击才归档，
-  不自动扫描（用户自己手动 fork 的分叉也挂在同一个 `parentId` 下）。
+- 关掉某个 tab：`suspend()` 只释放并归档该 tab 自己的子会话，其它侧边 tab 不受影响。
+- 同一个主对话可以同时开多个侧边对话，各自有独立的 fork 上下文、消息和输入框。
+- 没有顶部说明条，也没有全局“重新附着/结束/刷新”按钮；关 tab 就是结束该侧边会话。
 
 ## 边界
 
 - 侧边对话是真正独立的会话，所以使用期间会在左侧栏出现一行（标题
-  `侧边对话 · <主对话标题>`）。收起/结束会归档，默认视图里就不见了。
-- 上下文冻结在 fork 那一刻。主对话继续推进后，点「重新附着」才会跟上最新进展。
+  `侧边对话 · <主对话标题>`）。关 tab 会归档，默认视图里就不见了。
+- 每个侧边 tab 的上下文冻结在自己的 fork 时刻；后续想跟上主对话，关掉重开一个新 tab 即可。
 - 侧边对话运行同一个 Agent 配置，也有工具权限；改动落在同一个工作区里。
 - 没有选中会话时没有侧边栏，也没有入口。
 
@@ -106,16 +105,15 @@ reload 可能只重放旧的模块清单，导致入口消失。最稳的是把 
 
 ## 验收
 
-- 零依赖冒烟测试（127 项，不需要宿主/浏览器）：
+- 零依赖冒烟测试（122 项，不需要宿主/浏览器）：
 
   ```bash
   node plugins/side-chat/test/client-smoke.cjs
   ```
 
-  覆盖模块契约、三个座位、语言包、主题 CSS、fork/认领重试、开放首轮 `atSeq` 回退、
-  `retain` 目标契约、继承 turn 切点与 ChatView 行过滤、`SessionProvider` 包裹与子槽位、
-  `conversation.content` 的 embedded 渲染、附着/重新附着/结束/收起/卸载、残留清理、
-  组件三态与 `resolvePhase`。
+  覆盖模块契约、三个座位、语言包、主题 CSS、多 tab 独立附着、fork/认领重试、开放首轮
+  `atSeq` 回退、`retain` 目标契约、继承 turn 切点与 ChatView 行过滤、`SessionProvider`
+  包裹与子槽位、`conversation.content` 的 embedded 渲染、收起/卸载、组件三态与 `resolvePhase`。
 - 活体验收：`Slots.listSubTree root=conversation.session.header.utilities` 应出现
   `{"id":"side-chat-trigger","order":-20,"active":true}`；
   root=`sidebar.right.pane.tab` 应出现 key=`@local/side-chat`。

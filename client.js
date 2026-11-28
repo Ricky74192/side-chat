@@ -64,22 +64,10 @@ window.__ModuleLoader__.load({
         'guide.title': '侧边对话',
         'guide.description': '附着在主对话上，另开一个问题不打断它',
         'childTitle.prefix': '侧边对话',
-        'note.shared': '附着主对话 · 双向独立 · 收起即归档',
         'state.attaching': '正在附着主对话…',
         'state.failed': '附着失败：{message}',
-        'state.ended': '侧边对话已结束（已归档并断开）',
-        'state.restart': '重新开始',
         'state.retry': '重试',
         'state.unavailable': '侧边对话不可用：宿主缺少会话渲染能力',
-        'reattach': '重新附着',
-        'reattach.tip': '按主对话的最新进展重建侧边对话（当前侧边对话会归档）',
-        'reload': '刷新',
-        'reload.tip': '重新读取侧边对话的最新内容（本机实时帧不可靠时用它）',
-        'end': '结束',
-        'end.tip': '归档这个侧边对话并断开连接（主对话不受影响）',
-        'leftover.label': '清理 {n} 个残留',
-        'leftover.tip':
-          '这个主对话名下还有 {n} 个没在用的侧边/分叉会话（多半是之前附着失败留下的），点一下把它们归档，左侧栏里那几行就消失',
         'error.noSession': '没有可附着的会话'
       },
       en: {
@@ -89,22 +77,10 @@ window.__ModuleLoader__.load({
         'guide.title': 'Side chat',
         'guide.description': 'Attached to the main conversation; ask without interrupting it',
         'childTitle.prefix': 'Side chat',
-        'note.shared': 'Attached to main · independent · archived when closed',
         'state.attaching': 'Attaching to the main conversation…',
         'state.failed': 'Attach failed: {message}',
-        'state.ended': 'Side chat ended (archived and detached)',
-        'state.restart': 'Start again',
         'state.retry': 'Retry',
         'state.unavailable': 'Side chat unavailable: this Harness cannot render a conversation here',
-        'reattach': 'Re-attach',
-        'reattach.tip': 'Rebuild the side chat from the latest main conversation (the current one is archived)',
-        'reload': 'Reload',
-        'reload.tip': 'Re-read the side conversation (use it when live frames are unreliable)',
-        'end': 'End',
-        'end.tip': 'Archive this side chat and detach it (the main conversation is untouched)',
-        'leftover.label': 'Clear {n} leftover',
-        'leftover.tip':
-          'This conversation still owns {n} unused side/fork session(s) — usually left by earlier failed attaches. Archive them and their sidebar rows disappear',
         'error.noSession': 'No conversation to attach to'
       }
     };
@@ -113,21 +89,7 @@ window.__ModuleLoader__.load({
     const CSS =
       '.sdc-root{flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;' +
       'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}' +
-      '.sdc-strip{flex:none;display:flex;align-items:center;gap:6px;min-width:0;' +
-      'padding:4px 8px 4px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);' +
-      'color:var(--dsw-alias-label-tertiary);font-size:11px}' +
-      '.sdc-dot{flex:none;width:6px;height:6px;border-radius:50%;' +
-      'background:var(--dsw-alias-brand-primary)}' +
-      '.sdc-stripText{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;' +
-      'white-space:nowrap;color:var(--dsw-alias-label-secondary)}' +
-      '.sdc-spacer{flex:1 1 auto;min-width:4px}' +
-      '.sdc-link{border:none;background:transparent;color:inherit;font:inherit;font-size:11px;' +
-      'cursor:pointer;padding:1px 5px;border-radius:var(--dsw-radius-sm,4px);flex:none;' +
-      'line-height:1.5;white-space:nowrap}' +
-      '.sdc-link:hover:not(:disabled){color:var(--dsw-alias-label-primary);' +
-      'background:var(--dsw-alias-interactive-bg-hover)}' +
-      '.sdc-link:disabled{opacity:.5;cursor:default}' +
-      '.sdc-body{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}' +
+      '.sdc-body{flex:1 1 auto;width:100%;min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}' +
       '.sdc-state{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;align-items:center;' +
       'justify-content:center;gap:10px;padding:24px 12px;text-align:center;overflow:hidden;' +
       'color:var(--dsw-alias-label-tertiary);font-size:12px}' +
@@ -278,22 +240,6 @@ window.__ModuleLoader__.load({
       return text.slice(0, Math.max(1, max - 1)) + '…';
     }
 
-    /** 没有会话列表时用的空壳（保证 hook 调用序列稳定）。 */
-    const EMPTY_LIST = { ids: [], byId: {} };
-
-    /**
-     * 这个主对话名下、当前没在用的子会话 —— 也就是「残留」。
-     * 侧边会话是 fork 出来的子会话（`parentId` 指回主对话），历史失败会在这里堆；
-     * 使用者手动 fork 出来的分叉也会被列出来，所以清理永远是显式点一下才做。
-     */
-    function leftoverIds(list, parentId, currentChildId) {
-      if (!list || !Array.isArray(list.ids) || !list.byId || typeof parentId !== 'string') return [];
-      return list.ids.filter(function (id) {
-        const row = list.byId[id];
-        if (!row || id === currentChildId) return false;
-        return row.parentId === parentId;
-      });
-    }
     // #endregion
 
     // #region 侧边会话的附着关系
@@ -301,13 +247,14 @@ window.__ModuleLoader__.load({
     let runtime = null;
 
     /**
-     * 每个主会话对应一个侧边会话：先认本地记下的那个，认不出来（被删/被归档/读不出）就 fork 一个新的。
-     * 引用由本模块持有、只在「替换」和「插件卸载」时释放，所以 tab 关掉再打开能接着聊。
+     * 每个 tab 对应一个侧边会话：key 是 tab id，source 是主会话 id。
+     * 先认本地记下的那个，认不出来（被删/被归档/读不出）就 fork 一个新的。
+     * 引用由本模块持有、只在「替换」和「插件卸载」时释放。
      */
     function createAttachments(ctx, t) {
-      /** parentId → { parentId, childId, ref, phase } */
+      /** tabId → { parentId, childId, ref, phase }（parentId 字段存 tab key） */
       const entries = new Map();
-      /** parentId → Promise<entry>（同一个会话并发打开两次时只 fork 一次） */
+      /** tabId → Promise<entry>（同一 tab 并发打开两次时只 fork 一次） */
       const inflight = new Map();
 
       /** 引用还是这个 Controller 的当次世代吗（重连后旧引用会失效）。 */
@@ -548,7 +495,7 @@ window.__ModuleLoader__.load({
        * 这不是失败：显式给一个当前已存在的 `atSeq`，Host 会在开放轮次尾部补合成收尾事件。
        * 所以这里先走默认（尽量只继承完整轮次），只在没有完整轮次时退到当前日志末端。
        */
-      async function fork(parentId) {
+      async function fork(key, parentId) {
         let childId;
         try {
           childId = await ctx.sessions.fork({ sessionId: parentId });
@@ -559,7 +506,7 @@ window.__ModuleLoader__.load({
           if (atSeq === undefined) throw error;
           childId = await ctx.sessions.fork({ sessionId: parentId, atSeq: atSeq });
         }
-        writeChild(parentId, childId);
+        writeChild(key, childId);
         const claimed = await claim(childId);
         if (!claimed.ok) {
           await writeDiagnosis(childId, claimed.reason, claimed.error);
@@ -572,11 +519,11 @@ window.__ModuleLoader__.load({
         } catch (_renameFailed) {
           /* 名字只是给人看的 */
         }
-        return { parentId: parentId, childId: childId, ref: claimed.ref, phase: 'ready' };
+        return { parentId: key, childId: childId, ref: claimed.ref, phase: 'ready' };
       }
 
-      function peek(parentId) {
-        const entry = entries.get(parentId);
+      function peek(key) {
+        const entry = entries.get(key);
         if (!entry) return undefined;
         if (entry.phase === 'ready' && !live(entry)) {
           drop(entry);
@@ -585,21 +532,22 @@ window.__ModuleLoader__.load({
         return entry;
       }
 
-      /** 拿到（或建立）这个主会话的侧边会话。 */
-      function ensure(parentId) {
-        if (typeof parentId !== 'string' || parentId === '') return Promise.reject(new Error(t('error.noSession')));
-        const ready = peek(parentId);
+      /** 拿到（或建立）这个 tab 的侧边会话；key 是 tab id，parentId 是主对话 id。 */
+      function ensure(key, parentId) {
+        if (typeof key !== 'string' || key === '') return Promise.reject(new Error(t('error.noSession')));
+        const sourceId = typeof parentId === 'string' && parentId !== '' ? parentId : key;
+        const ready = peek(key);
         if (ready && ready.phase === 'ready') return Promise.resolve(ready);
-        const running = inflight.get(parentId);
+        const running = inflight.get(key);
         if (running) return running;
         const task = (async function () {
-          const remembered = readChild(parentId);
+          const remembered = readChild(key);
           if (remembered) {
             await restore(remembered);
             const claimed = await claim(remembered);
             if (claimed.ok) {
-              const entry = { parentId: parentId, childId: remembered, ref: claimed.ref, phase: 'ready' };
-              entries.set(parentId, entry);
+              const entry = { parentId: key, childId: remembered, ref: claimed.ref, phase: 'ready' };
+              entries.set(key, entry);
               return entry;
             }
             await writeDiagnosis(remembered, claimed.reason, claimed.error);
@@ -609,24 +557,24 @@ window.__ModuleLoader__.load({
             if (claimed.reason !== 'retain') {
               throw new Error(claimed.reason + ': ' + messageOf(claimed.error));
             }
-            clearChild(parentId);
+            clearChild(key);
           }
-          const entry = await fork(parentId);
-          entries.set(parentId, entry);
+          const entry = await fork(key, sourceId);
+          entries.set(key, entry);
           return entry;
         })();
         const tracked = task.finally(function () {
-          inflight.delete(parentId);
+          inflight.delete(key);
         });
-        inflight.set(parentId, tracked);
+        inflight.set(key, tracked);
         return tracked;
       }
 
       /** 按主对话最新进展重建：新 fork 一个，旧的释放并归档。 */
-      async function reattach(parentId) {
-        const previous = peek(parentId);
-        const entry = await fork(parentId);
-        entries.set(parentId, entry);
+      async function reattach(key, parentId) {
+        const previous = peek(key);
+        const entry = await fork(key, parentId || key);
+        entries.set(key, entry);
         if (previous) {
           const oldChild = previous.childId;
           drop(previous);
@@ -636,9 +584,9 @@ window.__ModuleLoader__.load({
       }
 
       /** 结束：断开、忘掉、归档。主对话一概不动。 */
-      async function end(parentId) {
-        const previous = peek(parentId);
-        clearChild(parentId);
+      async function end(key) {
+        const previous = peek(key);
+        clearChild(key);
         if (!previous) return;
         const oldChild = previous.childId;
         drop(previous);
@@ -650,8 +598,8 @@ window.__ModuleLoader__.load({
        * （归档会话在默认视图里不出现）。正在跑的轮次不动 —— 归档会让 `agent/pre-step`
        * 拒绝下一步，把回答切断。
        */
-      async function suspend(parentId) {
-        const entry = entries.get(parentId);
+      async function suspend(key) {
+        const entry = entries.get(key);
         if (!entry || entry.phase !== 'ready' || !entry.ref) return;
         const snapshot = snapshotOf(entry.ref);
         if (snapshot && snapshot.running === true) return;
@@ -664,17 +612,17 @@ window.__ModuleLoader__.load({
        * 重新读一遍：丢掉当前引用再认领一次（历史里就包括侧边对话新产生的内容）。
        * 本机 `session/follow` 坏掉、拿不到实时帧时，这是把新回答拉进面板的办法。
        */
-      async function reopen(parentId) {
-        const current = peek(parentId);
+      async function reopen(key, parentId) {
+        const current = peek(key);
         if (!current || current.phase !== 'ready' || typeof current.childId !== 'string') {
-          return ensure(parentId);
+          return ensure(key, parentId);
         }
         const childId = current.childId;
         drop(current);
         const claimed = await claim(childId);
         if (!claimed.ok) throw new Error(claimed.reason + ': ' + messageOf(claimed.error));
-        const entry = { parentId: parentId, childId: childId, ref: claimed.ref, phase: 'ready' };
-        entries.set(parentId, entry);
+        const entry = { parentId: key, childId: childId, ref: claimed.ref, phase: 'ready' };
+        entries.set(key, entry);
         return entry;
       }
 
@@ -766,7 +714,7 @@ window.__ModuleLoader__.load({
     function openSideTab(sessionId) {
       if (!runtime || !runtime.right) return;
       try {
-        runtime.right.openTab(TAB_KIND, {});
+        runtime.right.openTab(TAB_KIND, { preferNewPane: true });
       } catch (error) {
         console.error('[side-chat] 打开侧边对话失败：', error, sessionId);
       }
@@ -817,69 +765,6 @@ window.__ModuleLoader__.load({
         return h('div', { className: 'sdc-state' }, h('span', { className: 'sdc-stateText' }, t('state.unavailable')));
       }
       return h(EmbeddedConversationBody, props);
-    }
-
-    /** 顶部那一条：一句说明 + 残留清理 + 重新附着 + 结束。 */
-    function SideChatStrip(props) {
-      const t = props.t;
-      const leftover = Array.isArray(props.leftovers) ? props.leftovers.length : 0;
-      return h(
-        'div',
-        { className: 'sdc-strip' },
-        h('span', { className: 'sdc-dot', 'aria-hidden': 'true' }),
-        h('span', { className: 'sdc-stripText' }, t('note.shared')),
-        h('span', { className: 'sdc-spacer' }),
-        leftover > 0
-          ? h(
-              'button',
-              {
-                type: 'button',
-                className: 'sdc-link',
-                'data-side-chat-sweep': '',
-                title: t('leftover.tip', { n: leftover }),
-                disabled: props.busy === true,
-                onClick: props.onSweep
-              },
-              t('leftover.label', { n: leftover })
-            )
-          : null,
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'sdc-link',
-            'data-side-chat-reload': '',
-            title: t('reload.tip'),
-            disabled: props.busy === true,
-            onClick: props.onReload
-          },
-          t('reload')
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'sdc-link',
-            'data-side-chat-reattach': '',
-            title: t('reattach.tip'),
-            disabled: props.busy === true,
-            onClick: props.onReattach
-          },
-          t('reattach')
-        ),
-        h(
-          'button',
-          {
-            type: 'button',
-            className: 'sdc-link',
-            'data-side-chat-end': '',
-            title: t('end.tip'),
-            disabled: props.busy === true,
-            onClick: props.onEnd
-          },
-          t('end')
-        )
-      );
     }
 
     function StateBlock(props) {
@@ -960,46 +845,30 @@ window.__ModuleLoader__.load({
       const parentId = props.parentSessionId || props.sessionId;
       const attachments = runtime ? runtime.attachments : undefined;
 
+      const tabInfo = typeof props.useTabInfo === 'function' ? props.useTabInfo() : undefined;
+      const sideKey =
+        tabInfo && tabInfo.tab && typeof tabInfo.tab.id === 'string' && tabInfo.tab.id !== ''
+          ? tabInfo.tab.id
+          : parentId;
+
       const [entry, setEntry] = React.useState(function () {
-        return attachments ? attachments.peek(parentId) : undefined;
+        return attachments ? attachments.peek(sideKey) : undefined;
       });
       const [failure, setFailure] = React.useState(null);
-      const [busy, setBusy] = React.useState(false);
-      const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
       const [turnCutoff, setTurnCutoff] = React.useState(0);
       const rootRef = React.useRef(null);
 
-      const useSessions =
-        typeof props.useSessions === 'function'
-          ? props.useSessions
-          : function (selector) {
-              return selector(EMPTY_LIST);
-            };
-
-      // 会话列表：只用来找「这个主对话名下还没在用的子会话」（残留清理）。
-      // 选择器必须返回**稳定的原始值**：返回整个 state 会让 useSyncExternalStore
-      // 每次都认为快照变了（React 会报 "getSnapshot should be cached" 并反复渲染）。
-      const leftoverKey = useSessions(function (state) {
-        if (!state || !Array.isArray(state.ids) || !state.byId) return '';
-        const ids = [];
-        for (const id of state.ids) {
-          const row = state.byId[id];
-          if (row && row.parentId === parentId) ids.push(id);
-        }
-        return ids.join(',');
-      });
-
       React.useEffect(
         function () {
-          if (!attachments || ended) return undefined;
+          if (!attachments) return undefined;
           let cancelled = false;
-          const current = attachments.peek(parentId);
+          const current = attachments.peek(sideKey);
           if (current && current.phase === 'ready') {
             setEntry(current);
             return undefined;
           }
-          attachments.ensure(parentId).then(
+          attachments.ensure(sideKey, parentId).then(
             function (next) {
               if (!cancelled) {
                 setEntry(next);
@@ -1014,7 +883,7 @@ window.__ModuleLoader__.load({
             cancelled = true;
           };
         },
-        [attachments, parentId, revision, ended]
+        [attachments, parentId, sideKey, revision]
       );
 
       /** 算出这个 fork 继承到第几个 turn；侧边只显示之后的 turn。 */
@@ -1051,83 +920,16 @@ window.__ModuleLoader__.load({
         [entry, turnCutoff]
       );
 
-      /** 面板不再显示时把侧边会话「收起来」：释放引用 + 归档（侧边栏那条也一起消失）。 */
+      /** 关闭 tab 时释放引用并归档当前侧边会话；其它 tab 不受影响。 */
       React.useEffect(
         function () {
           if (!attachments) return undefined;
           return function () {
-            attachments.suspend(parentId);
+            attachments.suspend(sideKey);
           };
         },
-        [attachments, parentId]
+        [attachments, sideKey]
       );
-
-      /** 所有动作共用的「忙时忽略、错就写在脸上」外壳。 */
-      function act(run) {
-        if (busy) return;
-        setBusy(true);
-        setFailure(null);
-        Promise.resolve()
-          .then(run)
-          .then(
-            function () {
-              setBusy(false);
-            },
-            function (error) {
-              setBusy(false);
-              setFailure(messageOf(error));
-            }
-          );
-      }
-
-      function handleReattach() {
-        if (!attachments) return;
-        act(function () {
-          return attachments.reattach(parentId).then(function (next) {
-            setEntry(next);
-            setEnded(false);
-          });
-        });
-      }
-
-      /**
-       * 重新认领一次：丢掉旧的 SessionReference，重新 retain。
-       * 宿主对话壳自己负责历史/流式；这里只在连接质量差时给用户一个手动重连入口。
-       */
-      function handleReload() {
-        if (!attachments) return;
-        act(function () {
-          return attachments.reopen(parentId).then(function (next) {
-            setEntry(next);
-          });
-        });
-      }
-
-      /** 残留清理：只归档点明了的那几个，不是自动扫描。 */
-      function handleSweep(ids) {
-        if (!attachments || ids.length === 0) return;
-        act(function () {
-          attachments.purge(ids);
-        });
-      }
-
-      function handleEnd() {
-        if (!attachments) return;
-        act(function () {
-          return attachments.end(parentId).then(function () {
-            setEntry(undefined);
-            setEnded(true);
-          });
-        });
-      }
-
-      function handleRestart() {
-        setEnded(false);
-        setFailure(null);
-        setRevision(function (value) {
-          return value + 1;
-        });
-      }
 
       function handleRetry() {
         setFailure(null);
@@ -1156,15 +958,6 @@ window.__ModuleLoader__.load({
         );
       }
 
-      if (ended) {
-        return h(
-          'div',
-          { className: 'sdc-root', 'data-side-chat': 'ended' },
-          style,
-          h(StateBlock, { text: t('state.ended'), actionLabel: t('state.restart'), onAction: handleRestart })
-        );
-      }
-
       if (!entry) {
         return h(
           'div',
@@ -1175,24 +968,10 @@ window.__ModuleLoader__.load({
       }
 
       const ready = entry.phase === 'ready' && entry.ref;
-      const leftovers = (leftoverKey === '' ? [] : leftoverKey.split(',')).filter(function (id) {
-        return id !== entry.childId;
-      });
       return h(
         'div',
         { className: 'sdc-root', ref: rootRef, 'data-side-chat': 'ready', 'data-side-chat-turn-cutoff': String(turnCutoff) },
         style,
-        h(SideChatStrip, {
-          t: t,
-          busy: busy,
-          leftovers: leftovers,
-          onSweep: function () {
-            handleSweep(leftovers);
-          },
-          onReload: handleReload,
-          onReattach: handleReattach,
-          onEnd: handleEnd
-        }),
         h(
           'div',
           { className: 'sdc-body' },
@@ -1239,6 +1018,7 @@ window.__ModuleLoader__.load({
         return ctx.sidebarRightTabs.register({
           id: TAB_ID,
           kind: TAB_KIND,
+          multiple: true,
           priority: 'extension',
           // 千万别开 keepMounted：右栏会在**后台会话**的隐藏子树里保活正文，
           // 那时 SessionProvider 拿不到这个会话的作用域绑定，严格 session 槽位会抛
@@ -1317,7 +1097,6 @@ window.__ModuleLoader__.load({
         DICT: DICT,
         CSS: CSS,
         resolvePhase: resolvePhase,
-        leftoverIds: leftoverIds,
         hideInheritedTurns: hideInheritedTurns,
         messageOf: messageOf,
         truncate: truncate,
@@ -1332,7 +1111,6 @@ window.__ModuleLoader__.load({
         SideChatTrigger: SideChatTrigger,
         SideChatTab: SideChatTab,
         SideChatConversation: SideChatConversation,
-        SideChatStrip: SideChatStrip,
         ChatOnlyView: ChatOnlyView
       }
     };
