@@ -75,6 +75,9 @@ function makeReact(effects) {
         }
       ];
     },
+    useRef: function (init) {
+      return { current: init === undefined ? null : init };
+    },
     useEffect: function (effect) {
       const cleanup = effect();
       if (typeof cleanup === 'function') effects.push(cleanup);
@@ -593,8 +596,57 @@ async function main() {
   eq('开放首轮也能附着', openTurnEntry.childId, 'side-1');
   deepEq('默认 fork 被拒后用最新事件 seq 重试', openTurnEnv.env.record.forkBounds, [undefined, 11]);
   eq('只读一次末端事件页', openTurnEnv.env.record.pages.length, 1);
-  eq('读的正是日志末端', openTurnEnv.env.record.pages[0].throughSeq, -1);
+  ok('读的正是日志末端（省略 throughSeq）', openTurnEnv.env.record.pages[0].throughSeq === undefined);
   eq('开放首轮的附着关系也记下', openTurnEnv.env.readStored(PREFIX + 'p2c'), 'side-1');
+
+  // 4.2d 继承切点：侧边只显示 session/end-seed 之后的 turn
+  const cutoffEnv = boot({
+    pageResult: {
+      ok: true,
+      value: {
+        hasMore: false,
+        records: [
+          { event: { seq: 1, type: 'turn/start', data: { turn: 1 } } },
+          { event: { seq: 2, type: 'turn/end', data: { turn: 1 } } },
+          { event: { seq: 3, type: 'session/end-seed', data: { inherited: true } } },
+          { event: { seq: 4, type: 'turn/start', data: { turn: 2 } } }
+        ]
+      }
+    }
+  });
+  const cutoffManager = cutoffEnv.I.createAttachments(cutoffEnv.env.ctx, cutoffEnv.t);
+  eq('继承切点取主对话最后一个 turn', await cutoffManager.inheritedTurnCutoff('side-1'), 1);
+
+  // 4.2e DOM 过滤：只隐藏 <= 切点的 ChatView 行，保留侧边自己的 turn
+  const fakeRow = function (turn) {
+    return {
+      hidden: false,
+      style: {
+        setProperty: function (name, value) {
+          if (name === 'display') this.display = value;
+        },
+        removeProperty: function (name) {
+          if (name === 'display') delete this.display;
+        }
+      },
+      getAttribute: function (name) {
+        if (name === 'data-chat-turn') return String(turn);
+        if (name === 'data-side-chat-inherited-hidden') return this.hidden ? '1' : null;
+        return null;
+      },
+      setAttribute: function (name) {
+        if (name === 'data-side-chat-inherited-hidden') this.hidden = true;
+      },
+      removeAttribute: function (name) {
+        if (name === 'data-side-chat-inherited-hidden') this.hidden = false;
+      }
+    };
+  };
+  const inheritedRow = fakeRow(1);
+  const sideRow = fakeRow(2);
+  cutoffEnv.I.hideInheritedTurns({ querySelectorAll: function () { return [inheritedRow, sideRow]; } }, 1);
+  eq('继承 turn 行被隐藏', inheritedRow.style.display, 'none');
+  eq('侧边新 turn 行保留', sideRow.style.display, undefined);
 
   // 4.3 记录失效（认领抛错）→ 丢掉重 fork（并把废会话归档，不在侧栏留垃圾）
   const staleStorage = new Map();

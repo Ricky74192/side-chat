@@ -467,30 +467,77 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** 读一段事件页；beforeSeq 用于从末端向前翻页。 */
+      async function readPage(sessionId, maxMessages, beforeSeq) {
+        const remote = ctx.remote;
+        if (!remote || !remote.session || typeof remote.session.page !== 'function') return undefined;
+        try {
+          // 省略 throughSeq = 读 observation.cursor（日志末端）；-1 是“第一条之前”，
+          // 会被 paginate 解释成空页（2026-11-28 实测）。
+          const request = {
+            address: { kind: 'session', sessionId: sessionId },
+            maxMessages: maxMessages
+          };
+          if (beforeSeq !== undefined) request.beforeSeq = beforeSeq;
+          const result = await remote.session.page(request);
+          if (!result || !result.ok) return undefined;
+          return result.value;
+        } catch (_pageFailed) {
+          return undefined;
+        }
+      }
+
       /**
        * 主会话当前最新事件的 seq（显式 fork 边界用）。
        * 只取最后一段事件页：throughSeq=-1 表示读到日志末端，最后一个 record 就是当前最后事件。
        */
       async function latestBoundary(sessionId) {
-        const remote = ctx.remote;
-        if (!remote || !remote.session || typeof remote.session.page !== 'function') return undefined;
-        try {
-          const result = await remote.session.page({
-            address: { kind: 'session', sessionId: sessionId },
-            throughSeq: -1,
-            maxMessages: 120
-          });
-          if (!result || !result.ok) return undefined;
-          const records = result.value && Array.isArray(result.value.records) ? result.value.records : [];
-          let latest;
-          for (const record of records) {
-            const seq = record && record.event && record.event.seq;
-            if (Number.isSafeInteger(seq) && seq >= 0 && (latest === undefined || seq > latest)) latest = seq;
-          }
-          return latest;
-        } catch (_pageFailed) {
-          return undefined;
+        const page = await readPage(sessionId, 120);
+        if (!page) return undefined;
+        const records = Array.isArray(page.records) ? page.records : [];
+        let latest;
+        for (const record of records) {
+          const seq = record && record.event && record.event.seq;
+          if (Number.isSafeInteger(seq) && seq >= 0 && (latest === undefined || seq > latest)) latest = seq;
         }
+        return latest;
+      }
+
+      /**
+       * fork 子会话里，继承自主对话的最后一个 turn 编号。
+       *
+       * 侧边只显示“这之后”的对话，但 Agent 仍带着主对话的上下文；主对话的
+       * 事件前缀在 fork 时会完整复制到子日志里，`session/end-seed` 是继承切点。
+       * 这里从日志末端往前翻页，找到切点并算它之前最大的 `turn/start` turn。
+       * 找不到切点时返回 0（不回退成“把继承内容藏起来”的猜测）。
+       */
+      async function inheritedTurnCutoff(childId) {
+        let beforeSeq;
+        let seedSeq;
+        let maxInheritedTurn = 0;
+        for (let pageNo = 0; pageNo < 40; pageNo += 1) {
+          const page = await readPage(childId, 200, beforeSeq);
+          if (!page) break;
+          const records = Array.isArray(page.records) ? page.records : [];
+          if (records.length === 0) break;
+          // 页内按 seq 升序；同页出现多个 end-seed 时取最后一个（自己的切点）。
+          for (const record of records) {
+            const event = record && record.event;
+            if (event && event.type === 'session/end-seed' && event.data && event.data.inherited === true) {
+              seedSeq = event.seq;
+            }
+            if (event && event.type === 'turn/start' && event.data && Number.isSafeInteger(event.data.turn)
+              && (seedSeq === undefined || event.seq < seedSeq)) {
+              if (event.data.turn > maxInheritedTurn) maxInheritedTurn = event.data.turn;
+            }
+          }
+          if (seedSeq !== undefined) break;
+          if (page.hasMore !== true) break;
+          const first = records[0] && records[0].event;
+          if (!first || !Number.isSafeInteger(first.seq)) break;
+          beforeSeq = first.seq;
+        }
+        return seedSeq === undefined ? 0 : maxInheritedTurn;
       }
 
       /**
@@ -649,6 +696,7 @@ window.__ModuleLoader__.load({
         reattach: reattach,
         end: end,
         reopen: reopen,
+        inheritedTurnCutoff: inheritedTurnCutoff,
         suspend: suspend,
         purge: purge,
         dispose: dispose
@@ -878,6 +926,27 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 宿主 ChatView 会把 fork 继承的主对话事件也画出来；侧边面板只显示
+     * fork 之后产生的 turn。按 ChatView 自己的 `data-chat-turn` 标记隐藏继承行，
+     * 不修改宿主组件和 Agent 上下文。
+     */
+    function hideInheritedTurns(root, cutoff) {
+      if (!root || !root.querySelectorAll) return;
+      const rows = root.querySelectorAll('[data-chat-turn]');
+      for (const row of rows) {
+        const turn = Number(row.getAttribute('data-chat-turn'));
+        const inherited = Number.isSafeInteger(turn) && turn > 0 && turn <= cutoff;
+        if (inherited) {
+          row.setAttribute('data-side-chat-inherited-hidden', '1');
+          row.style.setProperty('display', 'none', 'important');
+        } else if (row.getAttribute('data-side-chat-inherited-hidden') === '1') {
+          row.removeAttribute('data-side-chat-inherited-hidden');
+          row.style.removeProperty('display');
+        }
+      }
+    }
+
+    /**
      * 侧边 tab 的正文：认领子会话的引用 → 换作用域 → 画宿主对话外壳。
      * 组件不持有任何「每个会话一份」的写状态，全部来自 `attachments` 缓存。
      */
@@ -898,6 +967,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = React.useState(false);
       const [ended, setEnded] = React.useState(false);
       const [revision, setRevision] = React.useState(0);
+      const [turnCutoff, setTurnCutoff] = React.useState(0);
+      const rootRef = React.useRef(null);
 
       const useSessions =
         typeof props.useSessions === 'function'
@@ -944,6 +1015,40 @@ window.__ModuleLoader__.load({
           };
         },
         [attachments, parentId, revision, ended]
+      );
+
+      /** 算出这个 fork 继承到第几个 turn；侧边只显示之后的 turn。 */
+      React.useEffect(
+        function () {
+          if (!attachments || !entry || entry.phase !== 'ready' || typeof entry.childId !== 'string') return undefined;
+          let cancelled = false;
+          setTurnCutoff(0);
+          attachments.inheritedTurnCutoff(entry.childId).then(function (cutoff) {
+            if (!cancelled) setTurnCutoff(cutoff);
+          });
+          return function () {
+            cancelled = true;
+          };
+        },
+        [attachments, entry]
+      );
+
+      /** ChatView 渲染后把继承 turn 的 DOM 行隐藏；新行由 MutationObserver 补处理。 */
+      React.useEffect(
+        function () {
+          const root = rootRef.current;
+          if (!root) return undefined;
+          hideInheritedTurns(root, turnCutoff);
+          if (turnCutoff <= 0 || typeof MutationObserver !== 'function') return undefined;
+          const observer = new MutationObserver(function () {
+            hideInheritedTurns(root, turnCutoff);
+          });
+          observer.observe(root, { childList: true, subtree: true });
+          return function () {
+            observer.disconnect();
+          };
+        },
+        [entry, turnCutoff]
       );
 
       /** 面板不再显示时把侧边会话「收起来」：释放引用 + 归档（侧边栏那条也一起消失）。 */
@@ -1075,7 +1180,7 @@ window.__ModuleLoader__.load({
       });
       return h(
         'div',
-        { className: 'sdc-root', 'data-side-chat': 'ready' },
+        { className: 'sdc-root', ref: rootRef, 'data-side-chat': 'ready', 'data-side-chat-turn-cutoff': String(turnCutoff) },
         style,
         h(SideChatStrip, {
           t: t,
@@ -1213,6 +1318,7 @@ window.__ModuleLoader__.load({
         CSS: CSS,
         resolvePhase: resolvePhase,
         leftoverIds: leftoverIds,
+        hideInheritedTurns: hideInheritedTurns,
         messageOf: messageOf,
         truncate: truncate,
         readChild: readChild,

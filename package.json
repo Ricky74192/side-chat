@@ -1,6 +1,6 @@
 {
   "name": "@local/side-chat",
-  "version": "1.0.3",
+  "version": "1.0.5",
   "private": true,
   "type": "module",
   "description": "侧边对话：在右侧栏开一个附着于当前对话、共享上下文的临时侧边对话；侧边对话读得到主对话的上下文，主对话不受它影响。",

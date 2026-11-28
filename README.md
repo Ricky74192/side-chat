@@ -58,10 +58,16 @@ Enter 发送、流式输出、工具卡片和主对话完全同一份实现。
 `FixedChatConversationView` 只把视图固定成 `conversation.session` 的 `chat` 视图，
 避免窄栏里再出现 trajectory 等视图 tab。
 
+侧边面板的可见内容只从 **fork 之后**开始：宿主 ChatView 仍会渲染继承事件，插件读取
+子会话的 `session/end-seed` 切点、算出继承的最后一个 turn，再按 ChatView 的
+`data-chat-turn` 标记隐藏这些行。Agent 的模型上下文仍完整包含主对话；隐藏的只是侧边面板的
+展示层，所以是“单向共享上下文”，不是把主对话复制到侧边。
+
 **最容易踩的坑**：普通会话的 `ctx.sessions.retain` 目标必须是纯字符串 `SessionId`，
 不能写成 `{ sessionId }`。后者会让 `manager.resolveTarget` 取到 `undefined`，随后
 `SessionProvider` 报 `uiSession.provide: missing prop 'sessionId'`，面板只剩黑底
-（本轮已按真实 API 修掉并加回归断言）。
+（本轮已按真实 API 修掉并加回归断言）。另外读日志末端要**省略 `throughSeq`**；
+`throughSeq: -1` 表示“第一条事件之前”，分页器会返回空页，继承切点就会算成 0。
 
 ### 4. 附着点
 
@@ -100,15 +106,16 @@ reload 可能只重放旧的模块清单，导致入口消失。最稳的是把 
 
 ## 验收
 
-- 零依赖冒烟测试（124 项，不需要宿主/浏览器）：
+- 零依赖冒烟测试（127 项，不需要宿主/浏览器）：
 
   ```bash
   node plugins/side-chat/test/client-smoke.cjs
   ```
 
   覆盖模块契约、三个座位、语言包、主题 CSS、fork/认领重试、开放首轮 `atSeq` 回退、
-  `retain` 目标契约、`SessionProvider` 包裹与子槽位、`conversation.content` 的 embedded
-  渲染、附着/重新附着/结束/收起/卸载、残留清理、组件三态与 `resolvePhase`。
+  `retain` 目标契约、继承 turn 切点与 ChatView 行过滤、`SessionProvider` 包裹与子槽位、
+  `conversation.content` 的 embedded 渲染、附着/重新附着/结束/收起/卸载、残留清理、
+  组件三态与 `resolvePhase`。
 - 活体验收：`Slots.listSubTree root=conversation.session.header.utilities` 应出现
   `{"id":"side-chat-trigger","order":-20,"active":true}`；
   root=`sidebar.right.pane.tab` 应出现 key=`@local/side-chat`。
