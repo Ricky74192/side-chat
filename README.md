@@ -58,6 +58,11 @@ Enter 发送、流式输出、工具卡片和主对话完全同一份实现。
 `FixedChatConversationView` 只把视图固定成 `conversation.session` 的 `chat` 视图，
 避免窄栏里再出现 trajectory 等视图 tab。
 
+**最容易踩的坑**：普通会话的 `ctx.sessions.retain` 目标必须是纯字符串 `SessionId`，
+不能写成 `{ sessionId }`。后者会让 `manager.resolveTarget` 取到 `undefined`，随后
+`SessionProvider` 报 `uiSession.provide: missing prop 'sessionId'`，面板只剩黑底
+（本轮已按真实 API 修掉并加回归断言）。
+
 ### 4. 附着点
 
 `localStorage` 的 `dsh.side-chat.v1.<主会话 id>` → 子会话 id。
@@ -95,15 +100,15 @@ reload 可能只重放旧的模块清单，导致入口消失。最稳的是把 
 
 ## 验收
 
-- 零依赖冒烟测试（123 项，不需要宿主/浏览器）：
+- 零依赖冒烟测试（124 项，不需要宿主/浏览器）：
 
   ```bash
   node plugins/side-chat/test/client-smoke.cjs
   ```
 
   覆盖模块契约、三个座位、语言包、主题 CSS、fork/认领重试、开放首轮 `atSeq` 回退、
-  `SessionProvider` 包裹与子槽位、`conversation.content` 的 embedded 渲染、
-  附着/重新附着/结束/收起/卸载、残留清理、组件三态与 `resolvePhase`。
+  `retain` 目标契约、`SessionProvider` 包裹与子槽位、`conversation.content` 的 embedded
+  渲染、附着/重新附着/结束/收起/卸载、残留清理、组件三态与 `resolvePhase`。
 - 活体验收：`Slots.listSubTree root=conversation.session.header.utilities` 应出现
   `{"id":"side-chat-trigger","order":-20,"active":true}`；
   root=`sidebar.right.pane.tab` 应出现 key=`@local/side-chat`。

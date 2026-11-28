@@ -134,6 +134,28 @@ function find(node, predicate) {
   return undefined;
 }
 
+/** 连类组件（错误边界）的 children 也继续找，但不调用它的 render。 */
+function findThroughClasses(node, predicate) {
+  if (!node || typeof node !== 'object') return undefined;
+  if (Array.isArray(node)) {
+    for (const kid of node) {
+      const hit = findThroughClasses(kid, predicate);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (node.type === 'style') return undefined;
+  if (predicate(node)) return node;
+  if (typeof node.type === 'function') {
+    const proto = node.type.prototype;
+    if (proto && typeof proto.render === 'function') {
+      return findThroughClasses(node.props && node.props.children, predicate);
+    }
+    return findThroughClasses(node.type(node.props), predicate);
+  }
+  return findThroughClasses(node.props && node.props.children, predicate);
+}
+
 /** 假 React 只搭树不渲染函数组件；需要看子组件产物时手动调一次。 */
 function renderOnce(node) {
   if (node && typeof node === 'object' && typeof node.type === 'function') return node.type(node.props);
@@ -232,8 +254,12 @@ function createEnv(options) {
       }
     },
     retain: function (target, retainOptions) {
-      const id = typeof target === 'string' ? target : target.sessionId;
-      record.retain.push({ id: id, source: retainOptions && retainOptions.source });
+      // 真实契约是 SessionId | SubagentAddress；普通会话必须传字符串。
+      // 传 { sessionId } 会让 manager.resolveTarget 取到 undefined，
+      // 后续 SessionProvider 报 `uiSession.provide: missing prop 'sessionId'`。
+      if (typeof target !== 'string') throw new Error('sessions.retain: target must be a SessionId string');
+      const id = target;
+      record.retain.push({ id: id, source: retainOptions && retainOptions.source, targetType: typeof target });
       const flaky = opts.flaky || {};
       const remaining = flaky[id] || 0;
       if (remaining > 0) {
@@ -518,6 +544,7 @@ async function main() {
   deepEq('无记录时 fork 主会话', A.env.record.fork, ['p1']);
   eq('认领 fork 出来的子会话', firstA.childId, 'side-1');
   eq('认领用了 gateway 来源', A.env.record.retain[0].source, 'gateway');
+  eq('retain 传纯 SessionId（不能传对象）', A.env.record.retain[0].targetType, 'string');
   eq('附着关系写进 localStorage', A.env.readStored(PREFIX + 'p1'), 'side-1');
   eq('子会话被改名', A.env.record.rename[0].title, '侧边对话 · 主对话标题');
 
@@ -726,12 +753,12 @@ async function main() {
   ok('条上写着「附着主对话」', stripText.indexOf('附着主对话') >= 0, stripText);
   ok('条上有「重新附着」', stripText.indexOf('重新附着') >= 0, stripText);
   ok('条上有「结束」', stripText.indexOf('结束') >= 0, stripText);
-  const providerNode = find(readyTab, function (node) {
+  const providerNode = findThroughClasses(readyTab, function (node) {
     return node.type === providerFn;
   });
   ok('走宿主的 SessionProvider', Boolean(providerNode));
   ok('SessionProvider 拿到侧边会话引用', providerNode && providerNode.props.session === readyEntry.ref);
-  ok('不再自造输入框', find(readyTab, function (node) {
+  ok('不再自造输入框', findThroughClasses(readyTab, function (node) {
     return node.props && node.props['data-side-chat-input'] !== undefined;
   }) === undefined);
   eq('正文槽位交给宿主会话壳', slotCalls[0], 'side.chat.conversation');

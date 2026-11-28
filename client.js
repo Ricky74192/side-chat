@@ -111,7 +111,7 @@ window.__ModuleLoader__.load({
 
     // 所有颜色都走 --dsw-alias-* / --dsw-radius-*，深浅色主题自动跟随。
     const CSS =
-      '.sdc-root{flex:1 1 auto;min-height:0;display:flex;flex-direction:column;' +
+      '.sdc-root{flex:1 1 auto;width:100%;height:100%;min-width:0;min-height:0;display:flex;flex-direction:column;' +
       'background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary)}' +
       '.sdc-strip{flex:none;display:flex;align-items:center;gap:6px;min-width:0;' +
       'padding:4px 8px 4px 10px;border-bottom:.5px solid var(--dsw-alias-border-l3);' +
@@ -398,7 +398,7 @@ window.__ModuleLoader__.load({
           }
           let ref;
           try {
-            ref = ctx.sessions.retain({ sessionId: childId }, { source: 'gateway' });
+            ref = ctx.sessions.retain(childId, { source: 'gateway' });
           } catch (error) {
             reason = 'retain';
             failure = error;
@@ -1093,9 +1093,13 @@ window.__ModuleLoader__.load({
           { className: 'sdc-body' },
           ready && typeof props.SessionProvider === 'function' && typeof props.renderSlot === 'function'
             ? h(
-                props.SessionProvider,
-                { session: entry.ref, key: 'thread' },
-                h(ShellBoundary, null, props.renderSlot(SLOT_CHAT, {}))
+                ShellBoundary,
+                { key: 'thread' },
+                h(
+                  props.SessionProvider,
+                  { session: entry.ref },
+                  h(ShellBoundary, null, props.renderSlot(SLOT_CHAT, {}))
+                )
               )
             : h(StateBlock, { text: t('state.unavailable') })
         )
